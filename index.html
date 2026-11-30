@@ -2401,7 +2401,11 @@
       <div id="bf-day-picker" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
       <div id="bf-picked-label" style="font-size:12px;font-weight:700;color:#1a4731;margin-top:8px;min-height:16px;"></div>
     </div>
-    <p style="font-size:11px;color:#000;margin-bottom:12px;">Saving will create a release time history record, restart age counter, and create a new secure history record.</p>
+    <div class="form-row" id="bf-note-wrap" style="display:none;">
+      <label>Notes</label>
+      <textarea id="bf-note-text" rows="2" placeholder="Optional note..." style="width:100%;padding:8px 10px;border:1px solid #c8ddd4;border-radius:6px;font-size:13px;color:#000;outline:none;resize:vertical;font-family:inherit;"></textarea>
+    </div>
+    <p id="bf-save-hint" style="font-size:11px;color:#000;margin-bottom:12px;">Saving will create a release time history record, restart age counter, and create a new secure history record.</p>
     <div class="modal-actions">
       <button class="btn btn-gray" onclick="closeModal('modal-bf-note')">Cancel</button>
       <button class="btn btn-red" onclick="releaseFromBfModal()">Release</button>
@@ -6122,7 +6126,7 @@ function renderDoors() {
 
     // Full-width notes bar
     const notesBar = t && t.notes && t.carrier === 'Bin Freight' && t.bfDate
-      ? `<div style="padding:4px 6px 3px;border-top:1px solid #e8eeeb;text-align:left;"><span style="display:block;box-sizing:border-box;width:62%;min-width:max-content;text-align:left;background:linear-gradient(180deg,#cacaca 0%,#b0b0b0 100%);color:#000;font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:0.8px;padding:4px 12px;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.6);">${escHtml(t.notes)}</span></div>`
+      ? `<div style="padding:4px 6px 3px;border-top:1px solid #e8eeeb;text-align:left;"><span style="display:block;box-sizing:border-box;width:62%;min-width:max-content;text-align:left;background:linear-gradient(180deg,#cacaca 0%,#b0b0b0 100%);color:#000;font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:0.8px;padding:4px 12px;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.6);">${escHtml(bfDayLabel(t.bfDate))}</span>${t.bfNote ? `<div style="font-size:13px;color:#000;font-style:italic;font-weight:700;margin-top:3px;word-break:break-word;line-height:1.3;">${escHtml(t.bfNote)}</div>` : ''}</div>`
       : t && t.notes
       ? `<div style="font-size:14px;color:#000;font-style:italic;font-weight:700;padding:4px 6px 2px;border-top:1px solid #e8eeeb;word-break:break-word;line-height:1.4;">${t.notes}</div>`
       : '';
@@ -6882,11 +6886,16 @@ function renderBfDayPicker() {
 }
 function pickBfDay(key) {
   window._bfPickedDay = key;
+  window._bfDayTouched = true;   // a day button was clicked: that is what restarts the load (see saveBfNote)
   renderBfDayPicker();
   const lbl = document.getElementById('bf-picked-label');
   if (lbl) lbl.textContent = `Will save as: ${bfDayLabel(key)}`;
 }
 
+function bfNotesEnabled() {
+  const c = state.carriers.find(c => c.name === 'Bin Freight');
+  return !!(c && c.bfNotes === true);
+}
 function openBfNoteModal(doorId) {
   const t = state.trailers[doorId];
   const door = state.doors.find(d => d.id === doorId);
@@ -6895,11 +6904,22 @@ function openBfNoteModal(doorId) {
   document.getElementById('bf-note-summary').textContent = `Door ${door?.num || doorId}`;
   document.getElementById('bf-trailer-num').value = t.trailerNum || '';
   document.getElementById('bf-type').value = t.type || 'DROP';
-  window._bfPickedDay = null;   // a day has to be picked each time — no stale day carried into a new load
+  // With the notes field on, the day already saved stays selected, so adding or editing a note doesn't
+  // need the day picked again (pick another button to change it). With notes off, a day is picked each time.
+  const notesOn = bfNotesEnabled();
+  window._bfDayTouched = false;
+  window._bfPickedDay = (notesOn && t.bfDate) ? t.bfDate : null;   // a day has to be picked each time — no stale day carried into a new load
   const cur = document.getElementById('bf-current-day');
   if (cur) cur.textContent = t.bfDate ? `Currently: ${bfDayLabel(t.bfDate)}` : (t.notes ? `Current note: ${t.notes}` : 'No day set yet');
   renderBfDayPicker();
-  const pl = document.getElementById('bf-picked-label'); if (pl) pl.textContent = '';
+  const pl = document.getElementById('bf-picked-label');
+  if (pl) pl.textContent = window._bfPickedDay ? `Will save as: ${bfDayLabel(window._bfPickedDay)}` : '';
+  // The notes field is optional: turned on for Bin Freight on the Carriers tab ("Notes field in the double-click window")
+  document.getElementById('bf-note-wrap').style.display = notesOn ? '' : 'none';
+  document.getElementById('bf-save-hint').textContent = notesOn
+    ? 'Saving a note on its own only updates the note. Clicking a day button also creates a release history record, restarts the age counter, and creates a new secure record.'
+    : 'Saving will create a release time history record, restart age counter, and create a new secure history record.';
+  document.getElementById('bf-note-text').value = notesOn ? (t.bfNote !== undefined ? t.bfNote : (t.bfDate ? '' : (t.notes || ''))) : '';
   document.getElementById('modal-bf-note').classList.add('open');
 }
 
@@ -6910,8 +6930,25 @@ function saveBfNote() {
   const door = state.doors.find(d => d.id === doorId);
   const now = new Date().toISOString();
   const picked = window._bfPickedDay;
-  if (!picked) { toast('Pick the day first ✗'); return; }
-  const note = bfDayLabel(picked);
+  const noteText = bfNotesEnabled() ? document.getElementById('bf-note-text').value.trim() : '';
+  if (!picked && !noteText) { toast(bfNotesEnabled() ? 'Pick the day or type a note first' : 'Pick the day first'); return; }
+  const note = [picked ? bfDayLabel(picked) : '', noteText].filter(Boolean).join(' - ');
+
+  // With the notes field on, saving WITHOUT clicking a day button only updates the note (and trailer # / type).
+  // The release history record, the age restart and the new secure time only happen when a day is chosen.
+  if (bfNotesEnabled() && !window._bfDayTouched) {
+    t.notes = note;
+    t.bfNote = noteText;
+    t.trailerNum = document.getElementById('bf-trailer-num').value.trim() || t.trailerNum;
+    t.type = document.getElementById('bf-type').value;
+    closeModal('modal-bf-note');
+    saveTrailerToFirebase(doorId);
+    saveState();
+    renderDoors();
+    renderExpectedTrailers();
+    toast('Bin Freight note updated');
+    return;
+  }
   const originalNote = t.notes || '';
   const trailerNum = document.getElementById('bf-trailer-num').value.trim() || t.trailerNum;
   const type = document.getElementById('bf-type').value;
@@ -6948,7 +6985,8 @@ function saveBfNote() {
   // whether the door happens to be categorized as a yard door.
   t.trailerNum = trailerNum;
   t.notes = note;
-  t.bfDate = picked;
+  if (picked) t.bfDate = picked; else delete t.bfDate;   // a note with no day is shown as a plain note
+  t.bfNote = noteText;
   t.arrival = now;
   t.receivedAt = null;
   t.securedAt = now;
@@ -8733,8 +8771,9 @@ function renderCarriers() {
           <div style="flex:1;min-width:0;">
             <div class="carrier-name" style="font-size:14px;">${c.name}</div>
             <span class="badge ${typeColor}" style="font-size:10px;color:#000;">${typeLabel}</span>
-            ${c.dualType ? `<span class="badge badge-purple" style="font-size:10px;color:#000;margin-left:4px;" title="Also shows up on the other type's dropdown when slotting a trailer">+ both</span>` : ''}
+            ${c.dualType ? `<span class="badge badge-purple" style="font-size:10px;color:#000;margin-left:4px;" title="Also shows up on the other type's dropdown when slotting a trailer. Starts as ${c.dualDefault === 'LIVE' ? 'Live' : 'Drop'} when slotted from Expected Trailers.">+ both (${c.dualDefault === 'LIVE' ? 'Live' : 'Drop'})</span>` : ''}
             <span class="badge" style="font-size:10px;color:#000;margin-left:4px;background:#e6eee9;border:1px solid #c8ddd4;" title="Door tile behavior — double-click the card to change">${tileBehaviorLabel(getTileBehavior(c.name))}</span>
+            ${c.bfNotes === true ? `<span class="badge" style="font-size:10px;color:#000;margin-left:4px;background:#e6eee9;border:1px solid #c8ddd4;" title="The Bin Freight double-click window has a notes field">+ notes field</span>` : ''}
             ${c.hideInOpUpdates === true ? `<span class="badge" style="font-size:10px;color:#000;margin-left:4px;background:#f3e3e3;border:1px solid #e0c0c0;" title="Hidden on the Operational Updates table and walk sheet -- double-click the card to change">Hidden in Op Updates</span>` : ''}
             ${c.resetAgeBtn === true ? `<span class="badge" style="font-size:10px;color:#000;margin-left:4px;background:#e6eee9;border:1px solid #c8ddd4;" title="Reset Age button in the double-click window — double-click the card to change">+ Reset Age</span>` : ''}
             ${c.showAge === false ? `<span class="badge" style="font-size:10px;color:#000;margin-left:4px;background:#f3e3e3;border:1px solid #e0c0c0;" title="No age counter on the door tile — double-click the card to change">No age counter</span>` : ''}
@@ -8755,9 +8794,16 @@ function renderCarriers() {
           <option value="OTHER" ${(c.type !== 'DROP' && c.type !== 'LIVE') ? 'selected' : ''}>OTHER</option>
         </select>
         <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#000;cursor:pointer;">
-          <input type="checkbox" class="carrier-dual-type-chk" ${c.dualType ? 'checked' : ''} style="width:14px;height:14px;cursor:pointer;">
+          <input type="checkbox" class="carrier-dual-type-chk" ${c.dualType ? 'checked' : ''} onchange="this.closest('.carrier-edit-mode').querySelector('.carrier-dual-default-wrap').style.display = this.checked ? 'flex' : 'none'" style="width:14px;height:14px;cursor:pointer;">
           Drop and Live
         </label>
+        <div class="carrier-dual-default-wrap" style="display:${c.dualType ? 'flex' : 'none'};flex-direction:column;gap:3px;">
+          <span style="font-size:11px;font-weight:700;color:#4a6a5a;text-transform:uppercase;letter-spacing:0.4px;" title="What the type starts as when you slot this carrier from the Expected Trailers list. You can still change it each time.">Default type from Expected Trailers</span>
+          <select class="carrier-dual-default-sel" style="padding:5px 8px;border:1px solid #c8ddd4;border-radius:5px;font-size:12px;color:#000;">
+            <option value="DROP" ${c.dualDefault !== 'LIVE' ? 'selected' : ''}>Drop</option>
+            <option value="LIVE" ${c.dualDefault === 'LIVE' ? 'selected' : ''}>Live</option>
+          </select>
+        </div>
         <div style="display:flex;flex-direction:column;gap:3px;">
           <span style="font-size:11px;font-weight:700;color:#4a6a5a;text-transform:uppercase;letter-spacing:0.4px;">Door Tile Behavior</span>
           <select class="carrier-behavior-sel" style="padding:5px 8px;border:1px solid #c8ddd4;border-radius:5px;font-size:12px;color:#000;">${tileBehaviorOptionsHTML(getTileBehavior(c.name))}</select>
@@ -8774,6 +8820,10 @@ function renderCarriers() {
           <input type="checkbox" class="carrier-reset-age-chk" ${c.resetAgeBtn === true ? 'checked' : ''} style="width:14px;height:14px;cursor:pointer;">
           Reset Age button in double-click window
         </label>
+        ${c.name === 'Bin Freight' ? `<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#000;cursor:pointer;">
+          <input type="checkbox" class="carrier-bf-notes-chk" ${c.bfNotes === true ? 'checked' : ''} style="width:14px;height:14px;cursor:pointer;">
+          Notes field in the double-click window
+        </label>` : ''}
         <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#000;cursor:pointer;">
           <input type="checkbox" class="carrier-hide-opu-chk" ${c.hideInOpUpdates === true ? 'checked' : ''} style="width:14px;height:14px;cursor:pointer;">
           Hide in Operational Updates table
@@ -8821,24 +8871,28 @@ function saveCarrierEdit(id, btn) {
   const name = card.querySelector('.carrier-edit-mode input').value.trim();
   const type = card.querySelector('.carrier-edit-mode select').value;
   const dualType = card.querySelector('.carrier-dual-type-chk').checked;
+  const dualDefault = card.querySelector('.carrier-dual-default-sel').value;
   const tileBehavior = card.querySelector('.carrier-behavior-sel').value;
   const showAge = card.querySelector('.carrier-show-age-chk').checked;
   const priorityBadge = card.querySelector('.carrier-priority-chk').checked;
   const emailTemplate = card.querySelector('.carrier-email-sel').value;
   const resetAgeBtn = card.querySelector('.carrier-reset-age-chk').checked;
   const hideInOpUpdates = card.querySelector('.carrier-hide-opu-chk').checked;
+  const bfNotesChk = card.querySelector('.carrier-bf-notes-chk');
   if (!name) { toast('Carrier name required', 'error'); return; }
   const c = state.carriers.find(c => c.id === id);
   if (!c) return;
   c.name = name;
   c.type = type;
   c.dualType = dualType;
+  c.dualDefault = dualDefault;
   c.tileBehavior = tileBehavior;
   c.showAge = showAge;
   c.priorityBadge = priorityBadge;
   c.emailTemplate = emailTemplate;
   c.resetAgeBtn = resetAgeBtn;
   c.hideInOpUpdates = hideInOpUpdates;
+  if (bfNotesChk) c.bfNotes = bfNotesChk.checked;
   saveOneCarrierToFirebase(id);
   // Door Status reads the flag from each trailer's saved record, so re-save this carrier's trailers now.
   Object.keys(state.trailers).forEach(doorId => { const t = state.trailers[doorId]; if (t && t.carrier === c.name) saveTrailerToFirebase(doorId); });
@@ -11515,7 +11569,11 @@ function openQuickSlotModal(carrierName, trailerNum, notes, rowId) {
     dl.appendChild(opt);
   });
   document.getElementById('qs-trailer').value = trailerNum || '';
-  document.getElementById('qs-type').value = 'DROP';
+  // A "Drop and Live" carrier starts as whichever type is set for it on the Carriers tab; everything else starts as Drop
+  const qsCarrier = state.carriers.find(c => c.name === carrierName);
+  const qsType = document.getElementById('qs-type');
+  qsType.value = (qsCarrier && qsCarrier.dualType && qsCarrier.dualDefault === 'LIVE') ? 'LIVE' : 'DROP';
+  qsType.dispatchEvent(new Event('change'));
   document.getElementById('qs-notes').value = notes || '';
   document.getElementById('qs-unexpected').checked = false;
   updateQuickSlotQueueHint();
