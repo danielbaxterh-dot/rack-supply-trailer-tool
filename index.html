@@ -179,6 +179,30 @@
     color: #1a1a1a;
     box-shadow: 0 -3px 8px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.7);
   }
+  /* WHITEBOARD */
+  .wb-wrap { max-width: 1500px; margin: 0 auto; }
+  .wb-topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .wb-pagetitle { font-family: 'Roboto Condensed', sans-serif; font-size: 22px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: #e8ede9; }
+  .wb-sub { font-size: 12px; color: #a8bfaf; margin-top: 2px; }
+  .wb-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(520px, 1fr)); gap: 14px; align-items: start; }
+  .wb-card { background: linear-gradient(180deg, #ffffff 0%, #f0f0f0 100%); border: 1px solid #d0d0d0; border-radius: 10px; box-shadow: 0 4px 0 #c0c0c0, 0 6px 12px rgba(0,0,0,0.35); padding: 10px 10px 12px; min-width: 0; }
+  .wb-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+  .wb-title { flex: 1; min-width: 140px; font-family: 'Roboto Condensed', sans-serif; font-size: 17px; font-weight: 700; color: #1a4731; background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; outline: none; }
+  .wb-title:hover, .wb-title:focus { background: #fff; border-color: #b0d4c0; }
+  .wb-meta { font-size: 10px; color: #6a8a78; font-weight: 600; }
+  .wb-bar { display: flex; gap: 6px; margin-bottom: 6px; }
+  .wb-scroll { overflow-x: auto; border: 1px solid #c8ddd4; border-radius: 8px; background: #fff; }
+  .wb-table { border-collapse: collapse; width: 100%; }
+  .wb-table th, .wb-table td { border: 1px solid #dbe8e1; padding: 0; vertical-align: top; min-width: 90px; position: relative; }
+  .wb-table th { background: #dfeee6; }
+  .wb-cell { display: block; width: 100%; box-sizing: border-box; border: none; outline: none; background: transparent; resize: none; overflow: hidden; font-family: inherit; font-size: 13px; line-height: 1.3; color: #000; padding: 6px 8px; min-height: 30px; }
+  .wb-cell.wb-hcell { font-weight: 700; color: #1a4731; text-transform: uppercase; letter-spacing: 0.4px; font-size: 12px; padding-right: 22px; }
+  .wb-cell:focus { background: #f4fbf7; box-shadow: inset 0 0 0 2px #27b589; }
+  .wb-x { position: absolute; top: 3px; right: 3px; width: 16px; height: 16px; line-height: 15px; text-align: center; font-size: 11px; font-weight: 800; color: #b03030; cursor: pointer; border-radius: 3px; opacity: 0.35; }
+  .wb-x:hover { opacity: 1; background: #f6dcdc; }
+  .wb-table th.wb-rowctl-h, .wb-table td.wb-rowctl { min-width: 0; width: 24px; background: #f4f8f6; text-align: center; vertical-align: middle; }
+  .wb-table td.wb-rowctl .wb-x { position: static; display: inline-block; }
+  .wb-empty { grid-column: 1 / -1; text-align: center; color: #a8bfaf; font-size: 14px; padding: 40px 10px; }
   .tab-content { display: none; padding: 14px 16px; }
   .tab-content.active { display: block; }
 
@@ -1375,6 +1399,7 @@
   <button class="tab-btn" data-tab="dashboard" onclick="switchTab('dashboard')">Dashboard</button>
   <button class="tab-btn" data-tab="opupdates" onclick="switchTab('opupdates')">Operational Updates</button>
   <button class="tab-btn" data-tab="audit" onclick="switchTab('audit')">Trailer Audit</button>
+  <button class="tab-btn" data-tab="whiteboard" onclick="switchTab('whiteboard')">Whiteboard</button>
 </div>
 <div class="tabs-toolbar">
   <span class="tabs-toolbar-hint" id="tab-reorder-hint">Drag tabs to reorder — saves for everyone</span>
@@ -2227,6 +2252,19 @@
 </div>
 
 <!-- TRAILER AUDIT TAB -->
+<div id="tab-whiteboard" class="tab-content">
+  <div class="wb-wrap">
+    <div class="wb-topbar">
+      <div>
+        <div class="wb-pagetitle">Whiteboard</div>
+        <div class="wb-sub">Shared notes for everyone using the tool. Changes show up on every screen as they are made.</div>
+      </div>
+      <button class="btn btn-teal" onclick="wbAddTable()" style="color:#000;">+ New Table</button>
+    </div>
+    <div id="wb-board" class="wb-board"></div>
+  </div>
+</div>
+
 <div id="tab-audit" class="tab-content">
   <div class="audit-wrap">
     <div class="audit-topbar">
@@ -3182,6 +3220,13 @@ async function loadStateFromFirebase() {
       if (!canOpenAppSettings()) { closeModal('modal-app-settings'); toast('Settings are now locked — ask a supervisor to add your T-ID', 'error'); }
       else renderSettingsAccessBox();
     }
+  });
+
+  // Real-time listener for the Whiteboard
+  if (_unsubWhiteboard) _unsubWhiteboard();
+  _unsubWhiteboard = fb().onSnapshot(wbDoc(), snap => {
+    if (window._sandboxMode) return;
+    wbFromSnapshot(snap.exists() ? snap.data() : null);
   });
 
   // Real-time listener for active trailers
@@ -5855,6 +5900,169 @@ setInterval(updateClock, 1000);
 updateClock();
 
 // ===================== TABS =====================
+// ===================== WHITEBOARD (shared notes, as tables) =====================
+// Everyone sees the same tables. Each table is saved inside one shared document (config/whiteboard), as its own
+// entry, so two people editing different tables never overwrite each other. Editing the same table at the same time
+// is last-save-wins. A screen never replaces the table you are typing in; it catches up when you click away.
+let whiteboardTables = {};
+let _unsubWhiteboard = null;
+const _wbDirty = new Set();
+const _wbTimers = {};
+const _wbTombs = {};
+function wbDoc() { return fb().doc(getDb(), 'config', 'whiteboard'); }
+function wbNewId() { return 'wb' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
+function wbUser() { return String(window._currentUser || 'unknown').toUpperCase(); }
+function wbTouch(t) { t.updatedAt = new Date().toISOString(); t.updatedBy = wbUser(); t._v = (t._v || 0) + 1; }
+function wbNormalize(r) {
+  const cols = Array.isArray(r.cols) ? r.cols.map(c => String(c == null ? '' : c)) : [];
+  const rows = (Array.isArray(r.rows) ? r.rows : []).map(row => {
+    const c = Array.isArray(row && row.c) ? row.c.map(v => String(v == null ? '' : v)) : [];
+    while (c.length < cols.length) c.push('');
+    return { c: c.slice(0, cols.length) };
+  });
+  return { id: r.id, title: String(r.title || ''), cols, rows, created: r.created || '', updatedAt: r.updatedAt || '', updatedBy: r.updatedBy || '' };
+}
+function wbSorted() {
+  return Object.values(whiteboardTables).filter(t => !t.deleted).sort((a, b) => (b.created || '').localeCompare(a.created || ''));
+}
+
+// ---- saving ----
+function wbQueueSave(id) {
+  _wbDirty.add(id);
+  clearTimeout(_wbTimers[id]);
+  _wbTimers[id] = setTimeout(() => wbFlush(id), 700);
+}
+async function wbFlush(id) {
+  const t = whiteboardTables[id] || _wbTombs[id];
+  if (!t) { _wbDirty.delete(id); return; }
+  if (!window._fbReady || !getDb() || window._sandboxMode || !_safeToSyncToFirebase) { _wbDirty.delete(id); return; }   // sandbox / offline: stays on this screen only
+  const v = t._v;
+  const payload = { id: t.id, title: t.title, cols: t.cols, rows: t.rows, created: t.created, updatedAt: t.updatedAt, updatedBy: t.updatedBy };
+  if (t.deleted) payload.deleted = true;
+  try {
+    await fb().setDoc(wbDoc(), { tables: { [id]: payload } }, { merge: true });
+    if (t._v === v) _wbDirty.delete(id);
+  } catch (e) {
+    console.error('Whiteboard save failed', e);
+    toast('Whiteboard could not save -- check the connection', 'error');
+  }
+}
+
+// ---- live updates from other screens ----
+function wbFromSnapshot(data) {
+  const remote = (data && data.tables) || {};
+  let changed = false;
+  Object.keys(remote).forEach(id => {
+    const r = remote[id];
+    if (_wbDirty.has(id)) return;                                   // keep what is being typed on this screen
+    const l = whiteboardTables[id];
+    if (r.deleted) { if (l) { delete whiteboardTables[id]; changed = true; } return; }
+    if (!l || l.updatedAt !== r.updatedAt) { whiteboardTables[id] = wbNormalize(r); changed = true; }
+  });
+  if (changed && document.getElementById('tab-whiteboard').classList.contains('active')) renderWhiteboard();
+}
+
+// ---- drawing ----
+function wbCardHTML(t) {
+  const cell = (val, cls, on) => `<textarea class="wb-cell ${cls}" rows="1" spellcheck="false" oninput="${on}">${escHtml(val)}</textarea>`;
+  const head = t.cols.map((c, ci) => `<th>${cell(c, 'wb-hcell', `wbSetHead('${t.id}',${ci},this)`)}<span class="wb-x" title="Delete this column" onclick="wbDelCol('${t.id}',${ci})">&#10005;</span></th>`).join('');
+  const body = t.rows.map((row, ri) => `<tr>${row.c.map((v, ci) => `<td>${cell(v, '', `wbSetCell('${t.id}',${ri},${ci},this)`)}</td>`).join('')}<td class="wb-rowctl"><span class="wb-x" title="Delete this row" onclick="wbDelRow('${t.id}',${ri})">&#10005;</span></td></tr>`).join('');
+  const when = t.updatedAt ? new Date(t.updatedAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  return `<div class="wb-head">
+      <input class="wb-title" value="${escHtml(t.title)}" placeholder="Table title" oninput="wbSetTitle('${t.id}',this.value)">
+      <span class="wb-meta">${t.updatedBy ? 'Last edited by ' + escHtml(t.updatedBy) + (when ? ' - ' + when : '') : ''}</span>
+      <span class="wb-x" style="position:static;width:20px;height:20px;line-height:19px;font-size:13px;" title="Delete this whole table" onclick="wbDelTable('${t.id}')">&#10005;</span>
+    </div>
+    <div class="wb-bar">
+      <button class="btn btn-gray btn-sm" onclick="wbAddRow('${t.id}')">+ Row</button>
+      <button class="btn btn-gray btn-sm" onclick="wbAddCol('${t.id}')">+ Column</button>
+    </div>
+    <div class="wb-scroll"><table class="wb-table"><thead><tr>${head}<th class="wb-rowctl-h"></th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+function wbGrow(el) { el.style.height = 'auto'; el.style.height = Math.max(30, el.scrollHeight) + 'px'; }
+function renderWhiteboard() {
+  const board = document.getElementById('wb-board');
+  if (!board) return;
+  const tables = wbSorted();
+  const active = document.activeElement;
+  const focusedCard = active && active.closest ? active.closest('.wb-card') : null;
+  const empty = board.querySelector('.wb-empty');
+  if (!tables.length) { board.innerHTML = '<div class="wb-empty">Nothing on the whiteboard yet. Press "+ New Table" to start one.</div>'; return; }
+  if (empty) empty.remove();
+  const keep = new Set();
+  tables.forEach((t, i) => {
+    let node = document.getElementById('wb-' + t.id);
+    if (!node) { node = document.createElement('div'); node.className = 'wb-card'; node.id = 'wb-' + t.id; }
+    if (node !== focusedCard) node.innerHTML = wbCardHTML(t);
+    keep.add(node.id);
+    if (board.children[i] !== node) board.insertBefore(node, board.children[i] || null);
+  });
+  [...board.children].forEach(n => { if (!keep.has(n.id)) n.remove(); });
+  wbGrowAll();   // measure cell heights now that everything is on the page
+}
+function wbGrowAll() {
+  const board = document.getElementById('wb-board');
+  if (board) board.querySelectorAll('textarea.wb-cell').forEach(wbGrow);
+}
+window.addEventListener('resize', () => { const t = document.getElementById('tab-whiteboard'); if (t && t.classList.contains('active')) wbGrowAll(); });
+// catch up on anything another screen changed in the table you just left
+document.addEventListener('focusout', e => {
+  if (!e.target.closest || !e.target.closest('.wb-card')) return;
+  setTimeout(() => { if (document.getElementById('tab-whiteboard').classList.contains('active') && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('.wb-card'))) renderWhiteboard(); }, 50);
+});
+
+// ---- editing ----
+function wbSetTitle(id, v) { const t = whiteboardTables[id]; if (!t) return; t.title = v; wbTouch(t); wbQueueSave(id); }
+function wbSetHead(id, ci, el) { const t = whiteboardTables[id]; if (!t) return; t.cols[ci] = el.value; wbGrow(el); wbTouch(t); wbQueueSave(id); }
+function wbSetCell(id, ri, ci, el) { const t = whiteboardTables[id]; if (!t || !t.rows[ri]) return; t.rows[ri].c[ci] = el.value; wbGrow(el); wbTouch(t); wbQueueSave(id); }
+function wbAddTable() {
+  const id = wbNewId();
+  const t = { id, title: 'Untitled table', cols: ['Column 1', 'Column 2', 'Column 3'], rows: [0, 1, 2].map(() => ({ c: ['', '', ''] })), created: new Date().toISOString() };
+  wbTouch(t);
+  whiteboardTables[id] = t;
+  wbQueueSave(id);
+  renderWhiteboard();
+  const inp = document.querySelector('#wb-' + id + ' .wb-title');
+  if (inp) { inp.focus(); inp.select(); }
+}
+function wbAddRow(id) {
+  const t = whiteboardTables[id]; if (!t) return;
+  t.rows.push({ c: t.cols.map(() => '') });
+  wbTouch(t); wbQueueSave(id); renderWhiteboard();
+  const rows = document.querySelectorAll('#wb-' + id + ' tbody tr');
+  const first = rows.length ? rows[rows.length - 1].querySelector('textarea') : null;
+  if (first) first.focus();
+}
+function wbAddCol(id) {
+  const t = whiteboardTables[id]; if (!t) return;
+  t.cols.push('Column ' + (t.cols.length + 1));
+  t.rows.forEach(r => r.c.push(''));
+  wbTouch(t); wbQueueSave(id); renderWhiteboard();
+}
+function wbDelRow(id, ri) {
+  const t = whiteboardTables[id]; if (!t || !t.rows[ri]) return;
+  if (t.rows[ri].c.some(v => String(v).trim()) && !confirm('Delete this row?')) return;
+  t.rows.splice(ri, 1);
+  wbTouch(t); wbQueueSave(id); renderWhiteboard();
+}
+function wbDelCol(id, ci) {
+  const t = whiteboardTables[id]; if (!t) return;
+  if (t.cols.length <= 1) { toast('A table needs at least one column', 'error'); return; }
+  const hasText = String(t.cols[ci]).trim() || t.rows.some(r => String(r.c[ci] || '').trim());
+  if (hasText && !confirm('Delete this column and everything in it?')) return;
+  t.cols.splice(ci, 1);
+  t.rows.forEach(r => r.c.splice(ci, 1));
+  wbTouch(t); wbQueueSave(id); renderWhiteboard();
+}
+function wbDelTable(id) {
+  const t = whiteboardTables[id]; if (!t) return;
+  if (!confirm('Delete the table "' + (t.title || 'Untitled table') + '" for everyone?')) return;
+  t.deleted = true; wbTouch(t);
+  _wbTombs[id] = t;
+  delete whiteboardTables[id];
+  wbQueueSave(id); renderWhiteboard();
+}
+
 function switchTab(name) {
   if (_tabReorderMode) return; // don't navigate while dragging tabs to reorder
   document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
@@ -5893,6 +6101,7 @@ function switchTab(name) {
   }
   if (name === 'opupdates') renderOpUpdates();
   if (name === 'audit') renderAuditTab();
+  if (name === 'whiteboard') renderWhiteboard();
 }
 function setConnectionStatus(state) {
   const dot = document.querySelector('#connection-status div');
