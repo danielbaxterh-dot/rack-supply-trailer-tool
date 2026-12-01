@@ -336,6 +336,7 @@
     display: inline-block;
     width: fit-content;
   }
+  .exp-live-badge { display: inline-block; font-size: 9px; font-weight: 700; color: #c0c0c0; background: #000; border-radius: 4px; padding: 1px 5px; margin-left: 4px; vertical-align: middle; letter-spacing: 0.3px; }
   .door-type-drop { background: var(--blue); }
   .door-type-live { background: #000000; }
   .door-type-shuttle { background: var(--purple); }
@@ -2132,8 +2133,13 @@
   <div style="margin-bottom:4px;display:flex;align-items:center;gap:12px;">
     <span style="color:#000;font-weight:700;font-size:14px;text-transform:uppercase;letter-spacing:1px;">Operational Updates</span>
     <button class="btn btn-teal btn-sm" onclick="printOpUpdatesWalkSheet()">Print Walk Sheet</button>
+    <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#000;cursor:pointer;" title="Adds a small table of every carrier's assumed lines and Bin Freight skids per trailer (from the Forecast assumptions) to the top of this tab and to the printed walk sheet">
+      <input type="checkbox" id="opu-assump-chk" onchange="toggleOpuAssumptions(this.checked)" style="width:15px;height:15px;cursor:pointer;">
+      Include assumptions table
+    </label>
     <button class="btn btn-red btn-sm" onclick="resetOpUpdatesFields()">↻ Reset Fields</button>
   </div>
+  <div id="opu-assump-wrap" style="display:none;margin:6px 0 10px;"></div>
   <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;">
     <div style="flex:0 1 auto;">
       <div id="opu-trailer-wrap" style="display:inline-block;background:#fff;border:1px solid #c8ddd4;border-radius:12px;overflow-x:auto;-webkit-overflow-scrolling:touch;box-shadow:0 4px 12px rgba(0,0,0,0.15),0 2px 4px rgba(0,0,0,0.08),inset 0 1px 0 rgba(255,255,255,0.9);">
@@ -6099,7 +6105,7 @@ function switchTab(name) {
     if (inp && !inp._prevDate) inp._prevDate = inp.value || todayStr();
     renderForecastTab();
   }
-  if (name === 'opupdates') renderOpUpdates();
+  if (name === 'opupdates') { renderOpUpdates(); renderOpuAssumptions(); }
   if (name === 'audit') renderAuditTab();
   if (name === 'whiteboard') renderWhiteboard();
 }
@@ -10073,6 +10079,68 @@ function renderOpUpdates() {
 // Floor locations are pulled from the live Floor Line Estimations list, but
 // the Lines/BF Skids columns are left blank since those require an actual
 // physical walk-and-count.
+// ===================== ASSUMPTIONS TABLE (Operational Updates + walk sheet) =====================
+// Every carrier on the Forecast assumptions list, with its assumed lines per trailer and Bin Freight skids per
+// trailer -- the same numbers the forecast uses (manual or running average, whichever is selected). The checkbox
+// on the Operational Updates tab shows it at the top of the tab and adds it to the top of the printed walk sheet.
+// Remembered on this screen.
+function opuAssumptionsOn() { try { return localStorage.getItem('opu_show_assumptions') === '1'; } catch (e) { return false; } }
+function toggleOpuAssumptions(on) {
+  try { localStorage.setItem('opu_show_assumptions', on ? '1' : '0'); } catch (e) {}
+  renderOpuAssumptions();
+}
+function opuAssumptionRows() {
+  const extra = state.settings.extraForecastCarriers || [];
+  const removed = new Set(state.settings.removedForecastCarriers || []);
+  let carriers = DEFAULT_FC_CARRIERS.filter(c => c.name !== 'Carryover' && !removed.has(c.name)).map(c => c.name)
+    .concat(extra.filter(n => !removed.has(n)));
+  carriers = [...new Set(carriers)];
+  const order = state.settings.forecastCarrierOrder;
+  if (order && order.length) {
+    const idx = new Map(order.map((n, i) => [n, i]));
+    carriers = carriers.slice().sort((a, b) => (idx.has(a) ? idx.get(a) : Infinity) - (idx.has(b) ? idx.get(b) : Infinity));
+  }
+  const fmt = v => (v === null || v === undefined || v === '' || isNaN(Number(v))) ? '-' : String(Math.round(Number(v) * 10) / 10);
+  return carriers.map(name => ({ name, lines: fmt(getCarrierAssumption(name, 'linesPerTrailer')), bf: fmt(getCarrierAssumption(name, 'bfPerTrailer')) }));
+}
+// A compact table: the carriers are split into side-by-side blocks (Carrier | Lines | BF Skids), so it stays short.
+function opuAssumptionsTableHTML(opts) {
+  const rows = opuAssumptionRows();
+  if (!rows.length) return '';
+  const groups = opts.groups, per = Math.ceil(rows.length / groups);
+  const src = (state.settings.assumptionSource || 'manual') === 'average' ? 'running average' : 'manual';
+  const cells = (r, extra) => r ? `<td style="${extra}text-align:left;font-weight:600;">${escHtml(r.name)}</td><td style="${extra}">${r.lines}</td><td style="${extra}">${r.bf}</td>` : `<td style="${extra}"></td><td style="${extra}"></td><td style="${extra}"></td>`;
+  let head = '', body = '';
+  for (let g = 0; g < groups; g++) head += `<th style="${opts.th}text-align:left;">Carrier</th><th style="${opts.th}">Lines / Trlr</th><th style="${opts.th}">BF Skids / Trlr</th>`;
+  for (let i = 0; i < per; i++) {
+    body += '<tr>';
+    for (let g = 0; g < groups; g++) body += cells(rows[g * per + i], opts.td);
+    body += '</tr>';
+  }
+  return { html: `<table style="${opts.table}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`, src };
+}
+function renderOpuAssumptions() {
+  const chk = document.getElementById('opu-assump-chk');
+  const wrap = document.getElementById('opu-assump-wrap');
+  const on = opuAssumptionsOn();
+  if (chk) chk.checked = on;
+  if (!wrap) return;
+  if (!on) { wrap.style.display = 'none'; wrap.innerHTML = ''; return; }
+  const t = opuAssumptionsTableHTML({
+    groups: 3,
+    table: 'border-collapse:collapse;background:#fff;border:1px solid #c8ddd4;border-radius:6px;',
+    th: 'padding:4px 8px;font-size:11px;font-weight:700;color:#000;background:#dfeee6;border:1px solid #c8ddd4;text-align:center;',
+    td: 'padding:3px 8px;font-size:12px;color:#000;border:1px solid #e4eee8;text-align:center;'
+  });
+  if (!t) { wrap.style.display = 'none'; return; }
+  wrap.style.display = 'block';
+  wrap.innerHTML = `<div style="font-size:11px;font-weight:700;color:#000;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:3px;">Assumptions per trailer <span style="font-weight:600;text-transform:none;color:#4a6a5a;">(from the Forecast assumptions - ${t.src})</span></div>${t.html}`;
+}
+function opuAssumptionsPrintHTML() {
+  const t = opuAssumptionsTableHTML({ groups: 3, table: '', th: '', td: '' });
+  return t ? `<h2>Assumptions per trailer <span style="font-weight:400;text-transform:none;">(${t.src})</span></h2><div class="assump-wrap">${t.html}</div>` : '';
+}
+
 function printOpUpdatesWalkSheet() {
   const trailerRows = getOpUpdatesDoorList()
     .filter(door => {
@@ -10181,6 +10249,10 @@ function printOpUpdatesWalkSheet() {
   td:not(:first-child), th:not(:first-child) { text-align: center; }
   thead { display: table-header-group; }
   tr { page-break-inside: avoid; }
+  .assump-wrap table { table-layout: fixed; margin-bottom: 8px; }
+  .assump-wrap th, .assump-wrap td { font-size: 8pt; padding: 1px 4px; }
+  .assump-wrap th { font-size: 7pt; }
+  .assump-wrap td:nth-child(3n+1), .assump-wrap th:nth-child(3n+1) { text-align: left; width: 14%; }
   .trailers-cols { display: flex; gap: 8px; align-items: flex-start; }
   .trailers-cols > div { flex: 1 1 50%; min-width: 0; }
   .trailers-table { table-layout: auto; }
@@ -10200,6 +10272,7 @@ function printOpUpdatesWalkSheet() {
 <body>
   <div class="sheet">
   <div class="stamp">${stamp}</div>
+  ${opuAssumptionsOn() ? opuAssumptionsPrintHTML() : ''}
 
   <div class="trailers-cols">
     <div>${trailersTableHtml(leftHtml)}</div>
@@ -11706,6 +11779,17 @@ function getTodayArrivedCounts() {
   return arrivedCounts;
 }
 
+// The type a carrier starts as: a "Drop and Live" carrier uses the default chosen on the Carriers tab,
+// every other carrier uses its own type. Default-Live carriers get a LIVE badge in the expected tables.
+function carrierDefaultType(name) {
+  const c = state.carriers.find(c => c.name === name);
+  if (!c) return '';
+  if (c.dualType) return c.dualDefault === 'LIVE' ? 'LIVE' : 'DROP';
+  return String(c.type || '').toUpperCase();
+}
+function carrierDefaultLiveBadge(name) {
+  return carrierDefaultType(name) === 'LIVE' ? ' <span class="exp-live-badge" title="Live carrier">LIVE</span>' : '';
+}
 function renderExpectedTrailers() {
   renderFutureDeliveries();
   const today = todayStr();
@@ -11743,7 +11827,7 @@ function renderExpectedTrailers() {
       ? `<span style="color:#b06a2a;font-weight:700;font-size:11px;" title="Originally expected ${fmtDate(r.rolledOverFrom + 'T12:00:00')} — never slotted or marked Did Not Receive">⟳ ${fmtDate(r.rolledOverFrom + 'T12:00:00')}</span>`
       : (r.time || '—');
     tr.innerHTML = `
-      <td style="color:#000;font-weight:600;">${r.carrier}</td>
+      <td style="color:#000;font-weight:600;">${r.carrier}${carrierDefaultLiveBadge(r.carrier)}</td>
       <td style="color:#000">${timeCell}</td>
       <td style="color:#000">${r.trailerNum || '—'}</td>
       <td style="color:#000;font-style:italic;">${r.notes || '—'}</td>
@@ -12194,7 +12278,7 @@ function renderFutureDeliveries() {
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td style="color:#000;font-weight:600;">${dateLabel}</td>
-      <td style="color:#000;font-weight:600;">${r.carrier}</td>
+      <td style="color:#000;font-weight:600;">${r.carrier}${carrierDefaultLiveBadge(r.carrier)}</td>
       <td style="color:#000">${r.time || '—'}</td>
       <td style="color:#2d6b4a">${r.trailerNum || '—'}</td>
       <td style="color:#2d6b4a;font-style:italic;">${r.notes || '—'}</td>
