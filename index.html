@@ -1686,6 +1686,10 @@
           <div>
             <label style="font-size:11px;font-weight:700;color:#000;display:block;margin-bottom:3px;">Date Expected</label>
             <input type="date" id="outlook-form-date" style="width:100%;background:#f5faf7;border:1px solid #b0d4c0;border-radius:6px;padding:6px 8px;color:#000;font-size:13px;font-weight:600;outline:none;box-sizing:border-box;">
+            <label style="display:flex;align-items:center;gap:6px;margin-top:5px;font-size:11px;font-weight:700;color:#000;cursor:pointer;" title="Use this when the trailer was requested but nobody knows when it will arrive. It is noted without loading into Expected Trailers.">
+              <input type="checkbox" id="outlook-form-tbd" onchange="document.getElementById('outlook-form-date').disabled = this.checked" style="width:14px;height:14px;cursor:pointer;">
+              Date not known yet (TBD)
+            </label>
           </div>
           <div>
             <label style="font-size:11px;font-weight:700;color:#000;display:block;margin-bottom:3px;">Time Expected</label>
@@ -3226,6 +3230,14 @@ async function loadStateFromFirebase() {
       if (!canOpenAppSettings()) { closeModal('modal-app-settings'); toast('Settings are now locked — ask a supervisor to add your T-ID', 'error'); }
       else renderSettingsAccessBox();
     }
+  });
+
+  // Real-time listener for the TBD trailers list
+  if (_unsubTbd) _unsubTbd();
+  _unsubTbd = fb().onSnapshot(fb().doc(db, 'config', 'tbdTrailers'), snap => {
+    if (window._sandboxMode) return;
+    state.tbdTrailers = snap.exists() ? (snap.data().rows || []) : [];
+    renderFutureDeliveries();
   });
 
   // Real-time listener for the Whiteboard
@@ -5706,7 +5718,7 @@ function initSandboxModeFromStorage() {
 initSandboxModeFromStorage();
 // Which version this screen is running. Presses from the Door Status tool are processed by whichever
 // trailer tool screen is open, so a screen left open on an older version can handle them the old way.
-const APP_BUILD = '2026-12-01 a';
+const APP_BUILD = '2026-12-02 b';
 (function () { const el = document.getElementById('build-tag'); if (el) el.textContent = 'Build ' + APP_BUILD; })();
 
 async function saveForecastToFirebase(dateKey) {
@@ -5912,6 +5924,19 @@ updateClock();
 // is last-save-wins. A screen never replaces the table you are typing in; it catches up when you click away.
 let whiteboardTables = {};
 let _unsubWhiteboard = null;
+let _unsubTbd = null;
+// Trailers requested with no arrival date yet ("TBD"). They are kept here, NOT in the forecast, so they never load into
+// Expected Trailers or the forecast numbers. They show in Future Deliveries (as TBD) until someone gives them a date.
+async function saveTbdTrailersToFirebase() {
+  if (!window._fbReady || !getDb() || window._sandboxMode || !_safeToSyncToFirebase) return;
+  try { await fb().setDoc(fb().doc(getDb(), 'config', 'tbdTrailers'), { rows: state.tbdTrailers || [] }); }
+  catch (e) { console.error('TBD list save failed', e); toast('Could not save the TBD list -- check the connection', 'error'); }
+}
+function outlookFutureSort(a, b) {
+  const at = a.date === 'TBD', bt = b.date === 'TBD';
+  if (at !== bt) return at ? 1 : -1;                    // TBD rows go last
+  return (a.date || '').localeCompare(b.date || '') || (a.time || '').localeCompare(b.time || '');
+}
 const _wbDirty = new Set();
 const _wbTimers = {};
 const _wbTombs = {};
@@ -8986,7 +9011,7 @@ function renderCarriers() {
           <div style="flex:1;min-width:0;">
             <div class="carrier-name" style="font-size:14px;">${c.name}</div>
             <span class="badge ${typeColor}" style="font-size:10px;color:#000;">${typeLabel}</span>
-            ${c.dualType ? `<span class="badge badge-purple" style="font-size:10px;color:#000;margin-left:4px;" title="Also shows up on the other type's dropdown when slotting a trailer. Starts as ${c.dualDefault === 'LIVE' ? 'Live' : 'Drop'} when slotted from Expected Trailers.">+ both (${c.dualDefault === 'LIVE' ? 'Live' : 'Drop'})</span>` : ''}
+            ${c.dualType ? `<span class="badge badge-purple" style="font-size:10px;color:#000;margin-left:4px;" title="Also shows up on the other type's dropdown when slotting a trailer. Starts as ${carrierDefaultType(c.name) === 'LIVE' ? 'Live' : 'Drop'} when slotted from Expected Trailers.">+ both (${carrierDefaultType(c.name) === 'LIVE' ? 'Live' : 'Drop'})</span>` : ''}
             <span class="badge" style="font-size:10px;color:#000;margin-left:4px;background:#e6eee9;border:1px solid #c8ddd4;" title="Door tile behavior — double-click the card to change">${tileBehaviorLabel(getTileBehavior(c.name))}</span>
             ${c.bfNotes === true ? `<span class="badge" style="font-size:10px;color:#000;margin-left:4px;background:#e6eee9;border:1px solid #c8ddd4;" title="The Bin Freight double-click window has a notes field">+ notes field</span>` : ''}
             ${c.hideInOpUpdates === true ? `<span class="badge" style="font-size:10px;color:#000;margin-left:4px;background:#f3e3e3;border:1px solid #e0c0c0;" title="Hidden on the Operational Updates table and walk sheet -- double-click the card to change">Hidden in Op Updates</span>` : ''}
@@ -9015,8 +9040,8 @@ function renderCarriers() {
         <div class="carrier-dual-default-wrap" style="display:${c.dualType ? 'flex' : 'none'};flex-direction:column;gap:3px;">
           <span style="font-size:11px;font-weight:700;color:#4a6a5a;text-transform:uppercase;letter-spacing:0.4px;" title="What the type starts as when you slot this carrier from the Expected Trailers list. You can still change it each time.">Default type from Expected Trailers</span>
           <select class="carrier-dual-default-sel" style="padding:5px 8px;border:1px solid #c8ddd4;border-radius:5px;font-size:12px;color:#000;">
-            <option value="DROP" ${c.dualDefault !== 'LIVE' ? 'selected' : ''}>Drop</option>
-            <option value="LIVE" ${c.dualDefault === 'LIVE' ? 'selected' : ''}>Live</option>
+            <option value="DROP" ${carrierDefaultType(c.name) !== 'LIVE' ? 'selected' : ''}>Drop</option>
+            <option value="LIVE" ${carrierDefaultType(c.name) === 'LIVE' ? 'selected' : ''}>Live</option>
           </select>
         </div>
         <div style="display:flex;flex-direction:column;gap:3px;">
@@ -11781,11 +11806,19 @@ function getTodayArrivedCounts() {
 
 // The type a carrier starts as: a "Drop and Live" carrier uses the default chosen on the Carriers tab,
 // every other carrier uses its own type. Default-Live carriers get a LIVE badge in the expected tables.
+function findCarrierByName(name) {
+  const n = String(name || '').trim().toLowerCase();
+  if (!n) return null;
+  return state.carriers.find(c => c.name === name) || state.carriers.find(c => String(c.name || '').trim().toLowerCase() === n) || null;
+}
+// A "Drop and Live" carrier uses the default chosen on the Carriers tab. If none was ever chosen, it uses the
+// carrier's own type (so a carrier that was Live and then set to Drop and Live still defaults to Live).
 function carrierDefaultType(name) {
-  const c = state.carriers.find(c => c.name === name);
+  const c = findCarrierByName(name);
   if (!c) return '';
-  if (c.dualType) return c.dualDefault === 'LIVE' ? 'LIVE' : 'DROP';
-  return String(c.type || '').toUpperCase();
+  const own = String(c.type || '').toUpperCase();
+  if (c.dualType) return (c.dualDefault === 'LIVE' || c.dualDefault === 'DROP') ? c.dualDefault : (own === 'LIVE' ? 'LIVE' : 'DROP');
+  return own;
 }
 function carrierDefaultLiveBadge(name) {
   return carrierDefaultType(name) === 'LIVE' ? ' <span class="exp-live-badge" title="Live carrier">LIVE</span>' : '';
@@ -11863,9 +11896,9 @@ function openQuickSlotModal(carrierName, trailerNum, notes, rowId) {
   });
   document.getElementById('qs-trailer').value = trailerNum || '';
   // A "Drop and Live" carrier starts as whichever type is set for it on the Carriers tab; everything else starts as Drop
-  const qsCarrier = state.carriers.find(c => c.name === carrierName);
+  const qsCarrier = findCarrierByName(carrierName);
   const qsType = document.getElementById('qs-type');
-  qsType.value = (qsCarrier && qsCarrier.dualType && qsCarrier.dualDefault === 'LIVE') ? 'LIVE' : 'DROP';
+  qsType.value = (qsCarrier && qsCarrier.dualType && carrierDefaultType(carrierName) === 'LIVE') ? 'LIVE' : 'DROP';
   qsType.dispatchEvent(new Event('change'));
   document.getElementById('qs-notes').value = notes || '';
   document.getElementById('qs-unexpected').checked = false;
@@ -12038,6 +12071,11 @@ async function openOutlookModal() {
     }
   }
 
+  // Trailers with no date yet (TBD) are listed with the future ones, at the end
+  (state.tbdTrailers || []).forEach(r => window._outlookFutureRows.push(Object.assign({}, r, { date: 'TBD' })));
+  document.getElementById('outlook-form-tbd').checked = false;
+  document.getElementById('outlook-form-date').disabled = false;
+
   renderOutlookTables();
   document.getElementById('modal-outlook').classList.add('open');
 }
@@ -12079,9 +12117,10 @@ function renderOutlookTables() {
   } else {
     window._outlookFutureRows.forEach((row, i) => {
       const tr = document.createElement('tr');
-      const dispDate = row.date ? new Date(row.date + 'T00:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}) : '—';
+      const isTbd = row.date === 'TBD';
+      const dispDate = isTbd ? 'TBD' : (row.date ? new Date(row.date + 'T00:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}) : '--');
       tr.innerHTML = `
-        <td style="${tdCss}cursor:pointer;" title="Double-click to edit" ondblclick="editOutlookCell(this,'future',${i},'date')">${dispDate}</td>
+        <td style="${tdCss}cursor:pointer;${isTbd ? 'color:#b07d00;font-weight:800;' : ''}" title="Double-click to edit" ondblclick="editOutlookCell(this,'future',${i},'date')">${dispDate}</td>
         <td style="${tdCss}cursor:pointer;" title="Double-click to edit" ondblclick="editOutlookCell(this,'future',${i},'time')">${row.time||'--'}</td>
         <td style="${tdCss}font-weight:600;cursor:pointer;" title="Double-click to edit" ondblclick="editOutlookCell(this,'future',${i},'carrier')">${row.carrier||'—'}</td>
         <td style="${tdCss}cursor:pointer;" title="Double-click to edit" ondblclick="editOutlookCell(this,'future',${i},'trailerNum')">${row.trailerNum||'—'}</td>
@@ -12107,7 +12146,7 @@ function editOutlookCell(td, tableType, idx, field) {
   const todayKey = todayStr();
   const maxD = new Date(todayKey + 'T12:00:00'); maxD.setDate(maxD.getDate() + 5);
   const maxKey = `${maxD.getFullYear()}-${String(maxD.getMonth() + 1).padStart(2, '0')}-${String(maxD.getDate()).padStart(2, '0')}`;
-  const currentVal = field === 'date' ? (row.date || todayKey) : (row[field] || '');
+  const currentVal = field === 'date' ? ((row.date && row.date !== 'TBD') ? row.date : (row.date === 'TBD' ? '' : todayKey)) : (row[field] || '');
 
   let inputEl;
   if (field === 'carrier') {
@@ -12133,6 +12172,18 @@ function editOutlookCell(td, tableType, idx, field) {
 
   td.innerHTML = '';
   td.appendChild(inputEl);
+  let chosenTbd = false;
+  let tbdBtn = null;
+  if (field === 'date') {
+    // "TBD" = the arrival date isn't known yet: the trailer is noted here but doesn't load into Expected Trailers
+    tbdBtn = document.createElement('button');
+    tbdBtn.type = 'button';
+    tbdBtn.textContent = 'TBD';
+    tbdBtn.title = 'Date not known yet';
+    tbdBtn.style.cssText = 'margin-top:3px;font-size:11px;font-weight:800;padding:2px 8px;border-radius:4px;cursor:pointer;';
+    td.appendChild(tbdBtn);
+    tbdBtn.addEventListener('mousedown', e => { e.preventDefault(); chosenTbd = true; inputEl.blur(); });   // before the box loses focus
+  }
   inputEl.focus();
   if (inputEl.select) inputEl.select();
 
@@ -12141,6 +12192,14 @@ function editOutlookCell(td, tableType, idx, field) {
     if (committed) return;
     committed = true;
     const val = inputEl.value;
+    if (field === 'date' && chosenTbd) {
+      row.date = 'TBD';
+      delete row.rolledOverFrom;
+      if (tableType === 'today') { rows.splice(idx, 1); window._outlookFutureRows.push(row); }   // moves down to the future list as TBD
+      window._outlookFutureRows.sort(outlookFutureSort);
+      renderOutlookTables();
+      return;
+    }
     if (field === 'date') {
       if (!val) { renderOutlookTables(); return; }
       if (val < todayKey) { toast("The date can't be in the past", 'error'); renderOutlookTables(); return; }
@@ -12149,7 +12208,7 @@ function editOutlookCell(td, tableType, idx, field) {
       delete row.rolledOverFrom;                        // a date you set yourself replaces the "rolled over" note
       if (tableType === 'today' && val > todayKey) { rows.splice(idx, 1); window._outlookFutureRows.push(row); }       // moves down to "Next 5 Days"
       else if (tableType === 'future' && val <= todayKey) { rows.splice(idx, 1); window._outlookRows.push(row); }      // moves up to "Today"
-      window._outlookFutureRows.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.time || '').localeCompare(b.time || ''));
+      window._outlookFutureRows.sort(outlookFutureSort);
       renderOutlookTables();
       return;
     }
@@ -12172,14 +12231,18 @@ function editOutlookCell(td, tableType, idx, field) {
 
 function addOutlookRowFromForm() {
   const carrier = document.getElementById('outlook-form-carrier').value;
-  const date = document.getElementById('outlook-form-date').value || todayStr();
+  const isTbd = document.getElementById('outlook-form-tbd').checked;
+  const date = isTbd ? 'TBD' : (document.getElementById('outlook-form-date').value || todayStr());
   const time = document.getElementById('outlook-form-time').value;
   const trailerNum = document.getElementById('outlook-form-trailer').value;
   const notes = document.getElementById('outlook-form-notes').value;
   if (!carrier) { toast('Please select a carrier'); return; }
   const today = todayStr();
   const row = { id: generateLtlId(), carrier, date, time, trailerNum, notes, addedBy: (window._currentUser || 'unknown').toUpperCase() };
-  if (date > today) {
+  if (isTbd) {
+    window._outlookFutureRows.push(row);
+    window._outlookFutureRows.sort(outlookFutureSort);
+  } else if (date > today) {
     window._outlookFutureRows.push(row);
   } else {
     window._outlookRows.push(row);
@@ -12233,7 +12296,8 @@ function saveOutlook() {
     const dk = d.toISOString().slice(0,10);
     if (state.forecast[dk]) { state.forecast[dk].ltl = []; futureDatesTouched.add(dk); }
   }
-  window._outlookFutureRows.forEach(r => {
+  const tbdRows = window._outlookFutureRows.filter(r => r.date === 'TBD');
+  window._outlookFutureRows.filter(r => r.date !== 'TBD').forEach(r => {
     const rowDate = r.date || today;
     if (!state.forecast[rowDate]) state.forecast[rowDate] = { ltl: [], carriers: [], schedule: [], carriedIn: 0, capacity: 0, notes: '' };
     if (!state.forecast[rowDate].ltl) state.forecast[rowDate].ltl = [];
@@ -12243,6 +12307,12 @@ function saveOutlook() {
 
   saveForecastFieldsToFirebase(today, { ltl: state.forecast[today].ltl, carriers: fd2.carriers });
   futureDatesTouched.forEach(d => saveForecastFieldsToFirebase(d, { ltl: state.forecast[d].ltl }));
+  const newTbd = tbdRows.map(r => JSON.parse(JSON.stringify(r)));
+  if (JSON.stringify(newTbd) !== JSON.stringify(state.tbdTrailers || [])) {
+    state.tbdTrailers = newTbd;
+    saveTbdTrailersToFirebase();
+  }
+  saveState();
   closeModal('modal-outlook');
   renderExpectedTrailers();
   renderFutureDeliveries();
@@ -12264,6 +12334,7 @@ function renderFutureDeliveries() {
     });
   });
   rows.sort((a,b) => (a.date + (a.time||'')).localeCompare(b.date + (b.time||'')));
+  (state.tbdTrailers || []).forEach(r => { if (r.carrier) rows.push({ ...r, date: 'TBD' }); });   // not dated yet: always last
 
   tbody.innerHTML = '';
   if (!rows.length) {
@@ -12274,10 +12345,11 @@ function renderFutureDeliveries() {
   empty.style.display = 'none';
   tbody.closest('table').style.display = '';
   rows.forEach(r => {
-    const dateLabel = new Date(r.date + 'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});
+    const isTbd = r.date === 'TBD';
+    const dateLabel = isTbd ? 'TBD' : new Date(r.date + 'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td style="color:#000;font-weight:600;">${dateLabel}</td>
+      <td style="color:${isTbd ? '#b07d00' : '#000'};font-weight:${isTbd ? '800' : '600'};">${dateLabel}</td>
       <td style="color:#000;font-weight:600;">${r.carrier}${carrierDefaultLiveBadge(r.carrier)}</td>
       <td style="color:#000">${r.time || '—'}</td>
       <td style="color:#2d6b4a">${r.trailerNum || '—'}</td>
