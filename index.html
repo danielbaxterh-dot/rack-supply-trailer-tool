@@ -5875,7 +5875,7 @@ initSandboxModeFromStorage();
 // Which version this screen is running. Presses from the Door Status tool are processed by whichever
 // trailer tool screen is open, so a screen left open on an older version can handle them the old way.
 // CHANGE THIS WITH EVERY UPDATE: it is also what tells open screens that they need to refresh (see VERSION CHECK).
-const APP_BUILD = '2026-12-22 f';
+const APP_BUILD = '2026-12-22 h';
 (function () { const el = document.getElementById('build-tag'); if (el) el.textContent = 'Build ' + APP_BUILD; })();
 
 async function saveForecastToFirebase(dateKey) {
@@ -6550,7 +6550,7 @@ function renderDoors() {
           const swapBtn = resetBtn.replace(`resetOtherCarrierTimer('${door.id}')`, `confirmSwap('${door.id}')`).replace('>Reset Age</button>', '>Swap</button>');
           const extraBtns = (tileBeh === 'save_reset' ? resetBtn : '') + emailBtn;
           if (tileBeh === 'hide_release') return extraBtns ? wrap(moveBtn + extraBtns) : moveBtn;
-          if (tileBeh === 'swap') return wrap(moveBtn + swapBtn + extraBtns);
+          if (tileBeh === 'swap') return wrap(moveBtn + extraBtns + swapBtn);
           if (tileBeh === 'save_reset') return wrap(moveBtn + extraBtns);
           return wrap(moveBtn + `<button onclick="confirmRelease('${door.id}')" style="padding:calc(5px * var(--card-scale)) calc(14px * var(--card-scale));border:none;border-bottom:calc(4px * var(--card-scale)) solid #444;border-radius:6px;cursor:pointer;font-size:calc(11px * var(--card-scale));font-weight:700;background:linear-gradient(180deg,#c0c0c0 0%,#909090 100%);color:#000;box-shadow:0 4px 6px rgba(0,0,0,0.35),inset 0 1px 0 rgba(255,255,255,0.6);transition:all 0.08s;letter-spacing:0.3px;" onmousedown="this.style.transform='translateY(3px)';this.style.borderBottomWidth='1px';this.style.boxShadow='0 1px 3px rgba(0,0,0,0.3),inset 0 1px 0 rgba(255,255,255,0.4)'" onmouseup="this.style.transform='';this.style.borderBottomWidth='calc(4px * var(--card-scale))';this.style.boxShadow='0 4px 6px rgba(0,0,0,0.35),inset 0 1px 0 rgba(255,255,255,0.6)'">Release</button>` + extraBtns);
         })()}
