@@ -5,7 +5,7 @@
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-  import { getFirestore, doc, collection, setDoc, getDoc, getDocs, onSnapshot, deleteDoc, query, orderBy, writeBatch, where, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { getFirestore, doc, collection, setDoc, getDoc, getDocs, onSnapshot, deleteDoc, query, orderBy, writeBatch, where, runTransaction, deleteField } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyC1NDl9M4bpaxogv6ckUURzyKOv5b96DR0",
@@ -20,7 +20,7 @@
   const db = getFirestore(app);
 
   window._db = db;
-  window._fbFns = { doc, collection, setDoc, getDoc, getDocs, onSnapshot, deleteDoc, query, orderBy, writeBatch, where, runTransaction };
+  window._fbFns = { doc, collection, setDoc, getDoc, getDocs, onSnapshot, deleteDoc, query, orderBy, writeBatch, where, runTransaction, deleteField };
   window._fbReady = true;
 
   // Poll until main script has registered _onFirebaseReady, then call it
@@ -1612,7 +1612,7 @@
     <h2 style="color:#000;">Webhook Message Wording</h2>
     <div style="margin:12px 0;padding:10px 12px;background:#fff8e6;border-radius:8px;border:1px solid #e0c060;font-size:12px;color:#000;line-height:1.5;">
       Reword the Slack messages here. Words in curly brackets, like <b>{carrier}</b> or <b>{door}</b>, are <b>tags</b>: the app swaps in the real details when the message is sent. Click a tag to add it, and the preview shows how it will read.
-      Changes save for everyone (others see them after they refresh). If a Slack automation reads these messages to do something, check it still works after you change the wording.
+      Changes save for everyone right away. If a Slack automation reads these messages to do something, check it still works after you change the wording.
     </div>
     <div id="wh-editor"></div>
     <div style="position:sticky;bottom:0;z-index:2;display:flex;justify-content:flex-end;gap:8px;margin-top:10px;padding:10px 16px;background:#d0d0d0;border-top:1px solid #b8b8b8;">
@@ -2468,7 +2468,7 @@
     <h2 id="release-confirm-title">Release Trailer</h2>
     <p class="modal-xl-summary" style="font-size:13px;color:#000;margin-bottom:16px;" id="release-confirm-summary"></p>
     <div class="modal-actions" style="flex-direction:column;gap:8px;">
-      <button class="btn btn-hook" onclick="releaseConfirmChoice(true)" style="width:100%;">CONFIRM | REQUEST MOVE</button>
+      <button class="btn btn-hook" id="release-confirm-send" onclick="releaseConfirmChoice(true)" style="width:100%;">CONFIRM | REQUEST MOVE</button>
       <button class="btn btn-gray" onclick="releaseConfirmChoice(false)" style="width:100%;">CONFIRM | NO REQUEST</button>
       <button class="btn btn-gray btn-cancel" onclick="closeModal('modal-release-confirm')" style="width:100%;background:none;box-shadow:none;border:none;color:#666;font-size:12px;padding:4px;">Cancel</button>
     </div>
@@ -2587,6 +2587,7 @@
         <option value="normal">Normal — Move + Release</option>
         <option value="hide_release">Hide Release — Move only</option>
         <option value="save_reset">Save &amp; Reset — Move + Reset Age</option>
+        <option value="swap">Swap — Move + Swap</option>
         <option value="ask_door">Door Prompt Release — asks door + CFF/Yard</option>
       </select>
       <div id="new-carrier-behavior-hint" style="font-size:11px;color:#4a6a5a;margin-top:4px;"></div>
@@ -2682,24 +2683,6 @@
 
 <!-- DOOR EDIT MODAL -->
 <!-- DOOR LAYOUT EDIT MODAL (Edit Layout mode — door #, name, type, delete, enable/disable) -->
-<!-- JUNK SKIDS MODAL (double-click) -->
-<div class="modal-overlay" id="modal-junk-skids">
-  <div class="modal">
-    <h2>Junk Skids Trailer</h2>
-    <p style="font-size:12px;color:#000;margin-bottom:4px;" id="js-summary"></p>
-    <div class="form-row">
-      <label>Trailer #</label>
-      <input type="text" autocomplete="off" id="js-trailer-num" placeholder="#—">
-    </div>
-    <div class="modal-actions" style="flex-direction:column;gap:12px;">
-      <button class="btn btn-hook" onclick="confirmJunkSkidsReset()" style="width:100%;">Send move request & reset age timer</button>
-      <button class="btn btn-gray" onclick="saveJunkSkidsTrailerNum()" style="width:100%;">Save</button>
-      <button class="btn btn-red" onclick="releaseFromJunkSkidsModal()" style="width:100%;">Release</button>
-      <button class="btn btn-gray" onclick="closeModal('modal-junk-skids')" style="width:100%;background:none;box-shadow:none;border:none;color:#666;">Cancel</button>
-    </div>
-  </div>
-</div>
-
 <!-- BIN FREIGHT RELEASE SECOND CONFIRMATION -->
 <div class="modal-overlay" id="modal-bf-release-confirm">
   <div class="modal">
@@ -2848,6 +2831,8 @@ function localDateTimeInputValue(date) {
 let _unsubTrailers = null;
 let _unsubDoorQueues = null;
 let _unsubSettingsAccess = null;
+let _unsubSettings = null;
+let _unsubDoors = null;
 let _unsubDoorPings = null;
 let _unsubForecast = null;
 let _unsubHistory = null;
@@ -3060,13 +3045,16 @@ async function loadStateFromFirebase() {
   const db = getDb();
   const { doc, getDoc, getDocs, collection, query, orderBy, where } = fb();
   const today = todayStr();
+  const defaultSettings = { doorWidth:270, doorNum:30, carrierFont:18, doorHeight:120, sidebar:320, tableFont:12, columns:6, cardGap:10, rows:8, bfLinesPerSkid:9, slackReleaseEnabled:true };
 
   try {
     // DOORS — load from Firebase or seed defaults once
     const doorsSnap = await getDoc(doc(db, 'config', 'doors'));
     if (doorsSnap.exists() && doorsSnap.data().list && doorsSnap.data().list.length) {
       state.doors = doorsSnap.data().list;
+      _doorsBase = doorsClone(state.doors);
     } else {
+      _doorsBase = [];
       state.doors = await loadDefaultDoorsLayout();
       await saveDoorsToFirebase();
     }
@@ -3136,9 +3124,9 @@ async function loadStateFromFirebase() {
 
     // SETTINGS
     const settingsSnap = await getDoc(doc(db, 'config', 'settings'));
-    const defaultSettings = { doorWidth:270, doorNum:30, carrierFont:18, doorHeight:120, sidebar:320, tableFont:12, columns:6, cardGap:10, rows:8, bfLinesPerSkid:9, slackReleaseEnabled:true };
     if (settingsSnap.exists()) state.settings = Object.assign({}, defaultSettings, settingsSnap.data());
     else state.settings = defaultSettings;
+    _settingsBase = settingsClone(state.settings);
 
     // TODAY'S FORECAST — load, or seed a blank one in memory only (never
     // auto-saved from here). A single getDoc() at boot can return a false
@@ -3218,6 +3206,21 @@ async function loadStateFromFirebase() {
     state.doorQueues = (snap.exists() && snap.data().queues) || {};
     if (document.getElementById('tab-home').classList.contains('active')) renderDoors();
   });
+
+  // Real-time listener for the door layout
+  if (_unsubDoors) _unsubDoors();
+  _unsubDoors = fb().onSnapshot(fb().doc(db, 'config', 'doors'), snap => {
+    if (window._sandboxMode || !snap.exists() || !Array.isArray(snap.data().list)) return;
+    if (_doorSavesRunning) _doorsWaitingSnapshot = snap.data().list;   // our own save is on its way: take this in right after
+    else doorsFromSnapshot(snap.data().list);
+  }, err => console.error('[Doors] listener error', err));
+
+  // Real-time listener for the shared settings (assumptions, floor locations, message wording, layout...)
+  if (_unsubSettings) _unsubSettings();
+  _unsubSettings = fb().onSnapshot(fb().doc(db, 'config', 'settings'), snap => {
+    if (window._sandboxMode || !snap.exists()) return;
+    settingsFromSnapshot(Object.assign({}, defaultSettings, snap.data()));
+  }, err => console.error('[Settings] listener error', err));
 
   // Real-time listener for the Settings lock list (shared with the Door Status tool)
   if (_unsubSettingsAccess) _unsubSettingsAccess();
@@ -5532,7 +5535,80 @@ async function saveDailySummaryToFirebase(dateKey) {
 
 async function saveDoorsToFirebase() {
   if (!window._fbReady || !getDb() || !_safeToSyncToFirebase || window._sandboxMode) return;
-  try { await fb().setDoc(fb().doc(getDb(), 'config', 'doors'), { list: state.doors }); } catch(e) { console.error(e); }
+  // saveState() calls this on every release, move and slot, so do nothing unless the layout really changed here.
+  if (!_doorSavesRunning && !doorsDiff(_doorsBase, doorsClone(state.doors))) return;
+  _doorSavesRunning++;
+  const run = _doorSaveChain.then(sendDoorChanges);
+  _doorSaveChain = run.catch(() => {});
+  try { await run; }
+  catch (e) {
+    console.error('Door layout save failed', e);
+    toast('Door layout could not be saved -- check the connection. It will try again with your next change.', 'error', 5000);
+  } finally {
+    _doorSavesRunning--;
+    if (!_doorSavesRunning && _doorsWaitingSnapshot) {
+      const list = _doorsWaitingSnapshot;
+      _doorsWaitingSnapshot = null;
+      doorsFromSnapshot(list);
+    }
+  }
+}
+
+// ===================== DOOR LAYOUT SYNC =====================
+// The layout is one shared list (config/doors). _doorsBase is the last version this screen received or saved.
+// A save compares door by door against it, then updates the newest list in the database with only those changes,
+// so an old screen can't undo someone else's layout change. Saves go one at a time, in order.
+let _doorsBase = [];
+let _doorSaveChain = Promise.resolve();
+let _doorSavesRunning = 0;
+let _doorsWaitingSnapshot = null;
+function doorsClone(list) { return JSON.parse(JSON.stringify(list || [])); }
+// Returns null when nothing changed.
+function doorsDiff(base, cur) {
+  const added = [], removed = [], changed = {};
+  const baseById = new Map(base.map(d => [d.id, d])), curIds = new Set(cur.map(d => d.id));
+  cur.forEach(d => {
+    const b = baseById.get(d.id);
+    if (!b) { added.push(d); return; }
+    const patch = settingsDiff(b, d);
+    if (Object.keys(patch).length) changed[d.id] = patch;
+  });
+  base.forEach(d => { if (!curIds.has(d.id)) removed.push(d.id); });
+  return (added.length || removed.length || Object.keys(changed).length) ? { added, removed, changed } : null;
+}
+function doorsApply(list, diff) {
+  if (!diff) return list;
+  const out = list.filter(d => !diff.removed.includes(d.id));
+  out.forEach(d => { if (Object.prototype.hasOwnProperty.call(diff.changed, d.id)) settingsApply(d, diff.changed[d.id]); });
+  const have = new Set(out.map(d => d.id));
+  diff.added.forEach(d => { if (!have.has(d.id)) out.push(d); });
+  return out;
+}
+async function sendDoorChanges() {
+  const sent = doorsClone(state.doors);
+  const diff = doorsDiff(_doorsBase, sent);
+  if (!diff) return;
+  const ref = fb().doc(getDb(), 'config', 'doors');
+  const saved = await fb().runTransaction(getDb(), async tx => {
+    const snap = await tx.get(ref);
+    const list = doorsApply(doorsClone(snap.exists() ? snap.data().list : []), doorsCloneDiff(diff));
+    tx.set(ref, { list });
+    return doorsClone(list);
+  });
+  // The saved list can hold changes this screen hadn't seen yet. Take them in, keeping anything edited here meanwhile.
+  _doorsBase = sent;
+  doorsFromSnapshot(saved);
+}
+// A transaction can run more than once, so each run gets its own copy of the added doors.
+function doorsCloneDiff(diff) { return Object.assign({}, diff, { added: doorsClone(diff.added) }); }
+function doorsFromSnapshot(serverList) {
+  const before = doorsClone(state.doors);
+  const unsaved = doorsDiff(_doorsBase, before);
+  _doorsBase = doorsClone(serverList);
+  state.doors = doorsApply(doorsClone(serverList), unsaved);
+  if (settingsSame(before, state.doors)) return;
+  renderAfterSettingsChange();
+  if (document.getElementById('tab-audit').classList.contains('active')) renderAuditDoors();
 }
 async function saveCarriersToFirebase() {
   if (!window._fbReady || !getDb() || !_safeToSyncToFirebase || window._sandboxMode) return;
@@ -5570,8 +5646,88 @@ async function deleteCarrierFromFirebase(carrierId) {
 }
 async function saveSettingsToFirebase() {
   if (!window._fbReady || !getDb() || !_safeToSyncToFirebase || window._sandboxMode) return;
-  try { await fb().setDoc(fb().doc(getDb(), 'config', 'settings'), state.settings); } catch(e) { console.error(e); }
+  // Only what changed on this screen is sent, so an old screen can't put back settings someone else has changed since.
+  const patch = settingsDiff(_settingsBase, settingsClone(state.settings));
+  if (!Object.keys(patch).length) return;
+  _settingsBase = settingsClone(state.settings);
+  try { await fb().setDoc(fb().doc(getDb(), 'config', 'settings'), settingsPatchForFirestore(patch), { merge: true }); }
+  catch(e) { console.error('Settings save failed', e); toast('Settings could not be saved -- check the connection', 'error'); }
 }
+
+// ===================== SETTINGS SYNC =====================
+// All shared settings live in one document (config/settings). _settingsBase is the last version this screen
+// received or sent. Comparing it with state.settings gives exactly what was changed here: saves send only that,
+// and when another screen saves, its changes are taken in while anything not saved yet here is kept.
+// Lists (like the floor locations) are saved whole, so two people editing the same list is last-save-wins.
+let _settingsBase = {};
+let _settingsRenderPending = false;
+const SETTING_REMOVED = Symbol('removed');
+function settingsClone(o) { return JSON.parse(JSON.stringify(o || {})); }
+function settingsIsMap(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+function settingsSame(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every(k => settingsSame(a[k], b[k]));
+}
+function settingsDiff(base, cur) {
+  const out = {};
+  new Set([...Object.keys(base), ...Object.keys(cur)]).forEach(k => {
+    const b = base[k], c = cur[k];
+    if (c === undefined) { if (b !== undefined) out[k] = SETTING_REMOVED; return; }
+    if (settingsIsMap(c) && (b === undefined || settingsIsMap(b))) {
+      const sub = settingsDiff(b || {}, c);
+      if (Object.keys(sub).length) out[k] = sub;
+    } else if (!settingsSame(b, c)) out[k] = c;
+  });
+  return out;
+}
+function settingsApply(target, patch) {
+  Object.keys(patch).forEach(k => {
+    const v = patch[k];
+    if (v === SETTING_REMOVED) delete target[k];
+    else if (settingsIsMap(v)) target[k] = settingsApply(settingsIsMap(target[k]) ? target[k] : {}, v);
+    else target[k] = v;
+  });
+  return target;
+}
+function settingsPatchForFirestore(patch) {
+  const out = {};
+  Object.keys(patch).forEach(k => {
+    const v = patch[k];
+    out[k] = v === SETTING_REMOVED ? fb().deleteField() : settingsIsMap(v) ? settingsPatchForFirestore(v) : v;
+  });
+  return out;
+}
+function settingsFromSnapshot(server) {
+  const before = settingsClone(state.settings);
+  const unsaved = settingsDiff(_settingsBase, before);
+  _settingsBase = settingsClone(server);
+  state.settings = settingsApply(settingsClone(server), unsaved);
+  if (!settingsSame(before, state.settings)) renderAfterSettingsChange();
+}
+// Redraws whatever is on screen that uses the settings. Waits if someone is typing in one of those tables.
+function renderAfterSettingsChange() {
+  const ae = document.activeElement;
+  if (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) && ae.type !== 'checkbox' && ae.type !== 'radio' &&
+      ae.closest('#tab-forecast, #tab-opupdates')) { _settingsRenderPending = true; return; }
+  _settingsRenderPending = false;
+  const on = id => { const el = document.getElementById(id); return !!el && el.classList.contains('active'); };
+  const slack = document.getElementById('app-set-slack-release');
+  if (slack) slack.checked = state.settings.slackReleaseEnabled !== false;
+  if (editModeActive) syncEditSliders();
+  if (on('tab-home')) renderDoors();
+  if (on('tab-forecast')) {
+    renderForecastTab();
+    if (document.getElementById('fc-assumptions-panel').style.display === 'block') renderAssumptionsTab();
+  }
+  if (on('tab-opupdates')) { renderOpUpdates(); renderOpuAssumptions(); }
+  if (on('tab-dashboard') && _dashSubView === 'daily') renderDashboard();
+  if (document.getElementById('modal-dash-settings').classList.contains('open')) renderDashCarrierFilters();
+}
+document.addEventListener('focusout', () => {
+  if (_settingsRenderPending) setTimeout(() => { if (_settingsRenderPending) renderAfterSettingsChange(); }, 50);
+});
 
 // ===================== SETTINGS LOCK =====================
 // Optional lock on App Settings: only the T-IDs on the list can open it. The list
@@ -5718,7 +5874,8 @@ function initSandboxModeFromStorage() {
 initSandboxModeFromStorage();
 // Which version this screen is running. Presses from the Door Status tool are processed by whichever
 // trailer tool screen is open, so a screen left open on an older version can handle them the old way.
-const APP_BUILD = '2026-12-02 b';
+// CHANGE THIS WITH EVERY UPDATE: it is also what tells open screens that they need to refresh (see VERSION CHECK).
+const APP_BUILD = '2026-12-22 f';
 (function () { const el = document.getElementById('build-tag'); if (el) el.textContent = 'Build ' + APP_BUILD; })();
 
 async function saveForecastToFirebase(dateKey) {
@@ -6390,8 +6547,10 @@ function renderDoors() {
             : '';
           // Save & Reset tiles show Reset Age on the tile. A carrier's separate Reset Age option lives in the double-click window instead.
           const resetBtn = `<button onclick="resetOtherCarrierTimer('${door.id}')" style="padding:calc(5px * var(--card-scale)) calc(14px * var(--card-scale));border:none;border-bottom:calc(4px * var(--card-scale)) solid #444;border-radius:6px;cursor:pointer;font-size:calc(11px * var(--card-scale));font-weight:700;background:linear-gradient(180deg,#c0c0c0 0%,#909090 100%);color:#000;box-shadow:0 4px 6px rgba(0,0,0,0.35),inset 0 1px 0 rgba(255,255,255,0.6);transition:all 0.08s;letter-spacing:0.3px;" onmousedown="this.style.transform='translateY(3px)';this.style.borderBottomWidth='1px'" onmouseup="this.style.transform='';this.style.borderBottomWidth='calc(4px * var(--card-scale))'">Reset Age</button>`;
+          const swapBtn = resetBtn.replace(`resetOtherCarrierTimer('${door.id}')`, `confirmSwap('${door.id}')`).replace('>Reset Age</button>', '>Swap</button>');
           const extraBtns = (tileBeh === 'save_reset' ? resetBtn : '') + emailBtn;
           if (tileBeh === 'hide_release') return extraBtns ? wrap(moveBtn + extraBtns) : moveBtn;
+          if (tileBeh === 'swap') return wrap(moveBtn + swapBtn + extraBtns);
           if (tileBeh === 'save_reset') return wrap(moveBtn + extraBtns);
           return wrap(moveBtn + `<button onclick="confirmRelease('${door.id}')" style="padding:calc(5px * var(--card-scale)) calc(14px * var(--card-scale));border:none;border-bottom:calc(4px * var(--card-scale)) solid #444;border-radius:6px;cursor:pointer;font-size:calc(11px * var(--card-scale));font-weight:700;background:linear-gradient(180deg,#c0c0c0 0%,#909090 100%);color:#000;box-shadow:0 4px 6px rgba(0,0,0,0.35),inset 0 1px 0 rgba(255,255,255,0.6);transition:all 0.08s;letter-spacing:0.3px;" onmousedown="this.style.transform='translateY(3px)';this.style.borderBottomWidth='1px';this.style.boxShadow='0 1px 3px rgba(0,0,0,0.3),inset 0 1px 0 rgba(255,255,255,0.4)'" onmouseup="this.style.transform='';this.style.borderBottomWidth='calc(4px * var(--card-scale))';this.style.boxShadow='0 4px 6px rgba(0,0,0,0.35),inset 0 1px 0 rgba(255,255,255,0.6)'">Release</button>` + extraBtns);
         })()}
@@ -6419,8 +6578,6 @@ function renderDoors() {
         openSlotLTLModal(door.num);
       } else if (t.carrier === 'Bin Freight') {
         openBfNoteModal(door.id);
-      } else if (t.carrier === 'Junk Skids') {
-        openJunkSkidsModal(door.id);
       } else {
         openDoorEditModal(door.id);
       }
@@ -6991,60 +7148,37 @@ function sendMoveSlackNotification(t, fromDoor, toDoor) {
   }).catch(err => { console.error('Slack webhook failed:', err); throw err; });
 }
 
-function openJunkSkidsModal(doorId) {
+// ---- Swap (door tile behavior "Swap", used by Junk Skids) ----
+// Asks first, in the same window as Move and Release. Confirming saves the load to history and restarts the age;
+// the carrier stays on the door with the trailer number cleared. "Request swap" also sends the swap message to Slack.
+function confirmSwap(doorId) {
   const t = state.trailers[doorId];
+  if (!t) return;
   const door = state.doors.find(d => d.id === doorId);
-  if (!t) return;
-  document.getElementById('modal-junk-skids').dataset.doorid = doorId;
-  document.getElementById('js-summary').textContent = `Door ${door?.num || doorId}`;
-  document.getElementById('js-trailer-num').value = t.trailerNum || '';
-  document.getElementById('modal-junk-skids').classList.add('open');
+  const summary = `${t.carrier}${t.trailerNum ? ' #' + t.trailerNum : ''} — Door ${door?.num || doorId}`;
+  openSendRequestConfirm('Swap Trailer', summary, sendSlack => swapTrailer(doorId, sendSlack), 'SWAP', state.settings.slackReleaseEnabled !== false);
 }
-
-function saveJunkSkidsTrailerNum() {
-  const doorId = document.getElementById('modal-junk-skids').dataset.doorid;
+function swapTrailer(doorId, sendSlack) {
   const t = state.trailers[doorId];
-  if (!t) return;
-  t.trailerNum = document.getElementById('js-trailer-num').value.trim();
-  closeModal('modal-junk-skids');
-  saveTrailerToFirebase(doorId);
-  saveState();
-  renderDoors();
-  toast('Trailer number updated ✓');
-}
-
-// Releases the Junk Skids trailer straight off the door — no second
-// confirmation and no Slack request (Junk Skids is internal storage tracking).
-function releaseFromJunkSkidsModal() {
-  const doorId = document.getElementById('modal-junk-skids').dataset.doorid;
-  closeModal('modal-junk-skids');
-  releaseTrailer(doorId, false);
-}
-
-function confirmJunkSkidsReset() {
-  const doorId = document.getElementById('modal-junk-skids').dataset.doorid;
-  const t = state.trailers[doorId];
-  if (!t) return;
+  if (!t) { toast('That trailer is no longer on the door', 'error'); return; }
   const door = state.doors.find(d => d.id === doorId);
   const now = new Date().toISOString();
-  const newTrailerNum = document.getElementById('js-trailer-num').value.trim() || t.trailerNum;
-
-  // Log a history record for the cycle that just completed
+  const who = (window._currentUser || 'unknown').toUpperCase();
   const rec = {
     id: Date.now(),
     date: todayStr(),
     door: door?.num || doorId,
     doorId,
     carrier: t.carrier,
-    trailerNum: t.trailerNum,
+    trailerNum: t.trailerNum || '',
     type: t.type,
     arrival: t.arrival,
-    received: null,
-    receivedBy: null,
+    received: t.receivedAt || null,
+    receivedBy: t.receivedAt ? (t.slottedBy || null) : null,
     secured: t.securedAt || t.arrival,
-    securedBy: t.securedBy || t.slottedBy || (window._currentUser || 'unknown').toUpperCase(),
+    securedBy: t.securedBy || t.slottedBy || who,
     released: now,
-    releasedBy: (window._currentUser || 'unknown').toUpperCase(),
+    releasedBy: who,
     completed: now,
     notes: t.notes || '',
     expected: t.expected,
@@ -7054,35 +7188,30 @@ function confirmJunkSkidsReset() {
   state.completedToday.push(rec);
   saveHistoryRecordToFirebase(rec);
 
-  // Keep the trailer on the door — reset the timer for the next cycle.
-  // Like Bin Freight, this is internal storage tracking rather than real
-  // staged freight, so every reset counts as secured immediately, with
-  // fresh attribution to whoever just did it — not whoever slotted it
-  // originally, possibly a long time ago.
-  t.trailerNum = newTrailerNum;
+  // The door stays in use and its next cycle starts now. The number is cleared because a different trailer is coming;
+  // the old one is on the history record and in the message.
+  t.trailerNum = '';
   t.arrival = now;
   t.receivedAt = null;
   t.securedAt = now;
-  t.securedBy = (window._currentUser || 'unknown').toUpperCase();
-
-  closeModal('modal-junk-skids');
+  t.securedBy = who;
   saveTrailerToFirebase(doorId);
   saveState();
   renderDoors();
   renderExpectedTrailers();
 
-  if (state.settings.slackReleaseEnabled !== false) {
-    const wh = getTrailerMoveWebhook();
-    if (wh.url) {
-      const message = renderWebhookMessage('rcs_swap', { trailer: newTrailerNum || '', door: door?.num || doorId });
-      fetch(wh.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({ [wh.key]: escapeSlackText(message) })
-      }).catch(err => console.error('Slack webhook failed:', err));
-    }
-  }
-  toast('Timer reset & message sent ✓');
+  const wh = getTrailerMoveWebhook();
+  if (!sendSlack || !wh.url || state.settings.slackReleaseEnabled === false) { toast('Swap logged & age reset ✓'); return; }
+  const message = renderWebhookMessage('rcs_swap', { trailer: rec.trailerNum, door: rec.door });
+  toast('Swap logged, age reset & request sent ✓');
+  fetch(wh.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ [wh.key]: escapeSlackText(message) })
+  }).catch(err => {
+    console.error('Slack webhook failed:', err);
+    toast('Swap logged, but the swap request failed to send', 'error', 5000);
+  });
 }
 
 function releaseFromBfModal() {
@@ -8024,7 +8153,11 @@ function isSlackEligible(t) {
 
 window._pendingConfirmAction = null;
 
-function openSendRequestConfirm(title, summaryText, action) {
+// what: the word on the send button ("REQUEST MOVE"). canSend: false hides that button (Slack messages turned off).
+function openSendRequestConfirm(title, summaryText, action, what = 'MOVE', canSend = true) {
+  const sendBtn = document.getElementById('release-confirm-send');
+  sendBtn.textContent = `CONFIRM | REQUEST ${what}`;
+  sendBtn.style.display = canSend ? '' : 'none';
   window._pendingConfirmAction = action;
   document.getElementById('release-confirm-title').textContent = title;
   document.getElementById('release-confirm-summary').textContent = summaryText;
@@ -8263,6 +8396,7 @@ function launchEmailDraft(tpl, vars, fileSuffix) {
 function openEmailTemplatesModal() {
   document.getElementById('email-method').value = state.settings.emailMethod || 'popup';
   document.getElementById('email-from').value = state.settings.emailFrom !== undefined ? state.settings.emailFrom : EMAIL_FROM_DEFAULT;
+  window._emailOpenedWith = { method: document.getElementById('email-method').value, from: document.getElementById('email-from').value };
   const box = document.getElementById('email-tpl-body');
   const inp = 'width:100%;padding:7px 9px;border:1px solid #c8ddd4;border-radius:6px;font-size:13px;color:#000;outline:none;font-family:inherit;';
   box.innerHTML = Object.keys(EMAIL_TEMPLATES_DEFAULT).map(id => {
@@ -8289,16 +8423,19 @@ function resetEmailTemplate(id) {
   blk.querySelector('.et-subject').value = d.subject; blk.querySelector('.et-body').value = d.body;
 }
 function saveEmailTemplates() {
-  const out = {};
+  // Only the boxes changed in this window are saved, so it can't undo an edit made on another screen meanwhile.
+  const out = settingsClone(state.settings.emailTemplates);
   document.querySelectorAll('#email-tpl-body [data-tpl]').forEach(blk => {
-    out[blk.dataset.tpl] = {
-      to: blk.querySelector('.et-to').value.trim(), cc: blk.querySelector('.et-cc').value.trim(),
-      subject: blk.querySelector('.et-subject').value.trim(), body: blk.querySelector('.et-body').value
-    };
+    ['to', 'cc', 'subject', 'body'].forEach(f => {
+      const el = blk.querySelector('.et-' + f);
+      if (el.value === el.defaultValue) return;
+      (out[blk.dataset.tpl] = out[blk.dataset.tpl] || {})[f] = f === 'body' ? el.value : el.value.trim();
+    });
   });
   state.settings.emailTemplates = out;
-  state.settings.emailMethod = document.getElementById('email-method').value;
-  state.settings.emailFrom = document.getElementById('email-from').value.trim();
+  const method = document.getElementById('email-method').value, from = document.getElementById('email-from').value;
+  if (method !== window._emailOpenedWith.method) state.settings.emailMethod = method;
+  if (from !== window._emailOpenedWith.from) state.settings.emailFrom = from.trim();
   saveState(); saveSettingsToFirebase();
   closeModal('modal-email-templates');
   toast('Email templates saved ✓');
@@ -8312,6 +8449,7 @@ const TILE_BEHAVIORS = [
   { id: 'normal',       label: 'Normal',                short: 'Move + Release',      hint: 'Move and Release buttons on the tile.' },
   { id: 'hide_release', label: 'Hide Release',          short: 'Move only',           hint: 'Only a Move button. No Release button on the tile or in the edit window.' },
   { id: 'save_reset',   label: 'Save & Reset',          short: 'Move + Reset Age',    hint: 'Move and Reset Age. Reset Age saves the load to history and restarts the timer; the trailer stays on the door.' },
+  { id: 'swap',         label: 'Swap',                  short: 'Move + Swap',         hint: 'Move and Swap. Swap asks whether to send the swap message, saves the load to history and restarts the age. The carrier stays on the door and the trailer number clears.' },
   { id: 'ask_door',     label: 'Door Prompt Release',   short: 'Release asks door + CFF/Yard', hint: 'Move and Release. Release opens the Auto-style window that asks which door and CFF or Yard.' }
 ];
 function tileBehaviorLabel(id) {
@@ -8322,7 +8460,8 @@ function getTileBehavior(carrierName) {
   const c = state.carriers.find(c => c.name === carrierName);
   if (c && TILE_BEHAVIORS.some(b => b.id === c.tileBehavior)) return c.tileBehavior;
   // Nothing chosen yet: same behavior these carriers have always had.
-  if (carrierName === 'Junk Skids' || carrierName === 'Bin Freight') return 'hide_release';
+  if (carrierName === 'Junk Skids') return 'swap';
+  if (carrierName === 'Bin Freight') return 'hide_release';
   if (c && c.type === 'OTHER') return 'save_reset';
   return 'normal';
 }
@@ -8541,8 +8680,8 @@ const WEBHOOK_MESSAGE_DEFS = [
   { key: 'release_pitt', title: 'Drop Release: PITT Ready for 23/24', tags: ['carrier', 'trailer', 'door'],
     when: 'Sent instead of "Ready for the Yard" when a PITT trailer is released and fills one of its 2 daily Sales Side spots (doors 23 and 24).',
     def: '{carrier} {trailer} in Door {door} ready for 23/24' },
-  { key: 'rcs_swap', title: 'Junk Skids (RCS) Swap Request', tags: ['trailer', 'door'],
-    when: 'Sent when a Junk Skids (RCS) trailer is released, and when you use "Send move request & reset age timer" in the Junk Skids window.',
+  { key: 'rcs_swap', title: 'Swap Request (Junk Skids / RCS)', tags: ['trailer', 'door'],
+    when: 'Sent when you press Swap on a door tile and choose to request the swap, and when a DROP Junk Skids (RCS) trailer is released with a request.',
     def: 'RCS {trailer} in Door {door} is ready to be swapped with an empty RCS trailer from the yard. Please reply with new RCS trailer #.' },
   { key: 'auto_release', title: 'Auto Door Release', tags: ['door', 'carrier', 'trailer', 'destination'],
     when: 'Sent when a trailer on the Auto door is released, using the door number and destination (CFF or yard) picked in the release window.',
@@ -8653,10 +8792,13 @@ function saveWebhookMessages() {
     document.getElementById('wh-ta-' + bad.key).scrollIntoView({ block: 'center' });
     return;
   }
-  const overrides = {};
+  // Only the boxes changed in this window are saved, so it can't undo an edit made on another screen meanwhile.
+  const overrides = settingsClone(state.settings.webhookMessages);
   WEBHOOK_MESSAGE_DEFS.forEach(d => {
-    const v = document.getElementById('wh-ta-' + d.key).value.replace(/\r/g, '').trim();
-    if (v && v !== d.def) overrides[d.key] = v;   // only keep what's different from the default
+    const ta = document.getElementById('wh-ta-' + d.key);
+    if (ta.value === ta.defaultValue) return;
+    const v = ta.value.replace(/\r/g, '').trim();
+    if (v && v !== d.def) overrides[d.key] = v; else delete overrides[d.key];   // only keep what's different from the default
   });
   state.settings.webhookMessages = overrides;
   saveState();
@@ -9722,23 +9864,6 @@ function syncCarryoverToCarriedIn(val) {
   calcForecastSummary();
 }
 
-function openForecastSettings() {
-  document.getElementById('fc-set-lines-per-skid').value = state.settings.bfLinesPerSkid || 9;
-  const m = document.getElementById('fc-settings-modal');
-  m.style.display = 'flex';
-}
-function closeForecastSettings() {
-  document.getElementById('fc-settings-modal').style.display = 'none';
-}
-function saveForecastSettings() {
-  state.settings.bfLinesPerSkid = +(document.getElementById('fc-set-lines-per-skid').value) || 9;
-  closeForecastSettings();
-  saveState();
-  saveSettingsToFirebase();
-  renderForecastTab();
-  toast('Forecast settings saved ✓');
-}
-
 // ===================== ASSUMPTIONS TAB =====================
 // The Expected Trailers count used whenever a carrier is active per its
 // Active Days schedule — editable per-carrier in the Assumptions tab now,
@@ -10661,7 +10786,8 @@ function setAssumptionSource(src) {
 function renderAssumptionsTab() {
   const source = state.settings.assumptionSource || 'manual';
 
-  document.getElementById('assump-lines-per-skid').value = state.settings.bfLinesPerSkid || 9;
+  const lpsInp = document.getElementById('assump-lines-per-skid');
+  lpsInp.value = lpsInp.defaultValue = state.settings.bfLinesPerSkid || 9;
   document.getElementById('assump-src-manual').checked   = source === 'manual';
   document.getElementById('assump-src-average').checked  = source === 'average';
   document.getElementById('assump-manual-badge').style.display = source === 'manual'  ? '' : 'none';
@@ -10770,14 +10896,21 @@ function reorderAssumptionCarrier(fromName, toName, currentOrder) {
 }
 
 function saveAssumptions() {
-  state.settings.bfLinesPerSkid = +(document.getElementById('assump-lines-per-skid').value) || 9;
+  // Only the boxes changed on this screen are read (value differs from what was last drawn or saved), so a table
+  // that has been open a while can't put back numbers someone else has changed.
+  const lpsInp = document.getElementById('assump-lines-per-skid');
+  if (lpsInp.value !== lpsInp.defaultValue) {
+    state.settings.bfLinesPerSkid = +lpsInp.value || 9;
+    lpsInp.value = lpsInp.defaultValue = state.settings.bfLinesPerSkid;
+  }
 
   const manualOverrides = state.settings.carrierAssumptions || {};
   const averages        = state.settings.carrierAverages    || {};
   const defaultExpTrailers = state.settings.carrierDefaultExpTrailers || {};
 
   document.querySelectorAll('#assump-unified-tbody input').forEach(inp => {
-    if (inp.type === 'checkbox') return;
+    if (inp.type === 'checkbox' || inp.value === inp.defaultValue) return;
+    inp.defaultValue = inp.value;
     const carrier = inp.dataset.carrier;
     const field   = inp.dataset.field;
     const tbl     = inp.dataset.table;
@@ -11005,17 +11138,6 @@ function syncForecastToLTL(fd, dateKey) {
       fd.ltl.push({ id: generateLtlId(), carrier: c.name, time: '', trailerNum: '', notes: '', addedBy: `Load to Expected (${(window._currentUser || 'unknown').toUpperCase()})` });
     }
   });
-}
-
-function toggleForecastSettings() {
-  const p = document.getElementById('forecast-settings-panel');
-  const dateMain = document.getElementById('forecast-date').value || todayStr();
-  if (p.style.display === 'none') {
-    p.style.display = 'block';
-    document.getElementById('forecast-date-settings').value = dateMain;
-  } else {
-    p.style.display = 'none';
-  }
 }
 
 function setForecastToDefault() {
@@ -12371,24 +12493,28 @@ function toggleEditMode() {
   const btn = document.getElementById('edit-mode-btn');
   btn.textContent = editModeActive ? 'Exit Edit' : 'Edit Layout';
   if (editModeActive) {
-    // Sync sliders to current settings
-    const s = state.settings;
-    setSlider('et-doorwidth', s.doorWidth);
-    setSlider('et-doorheight', s.doorHeight);
-    setSlider('et-gap', s.cardGap || 10);
-    setSlider('et-columns', s.columns || 6);
-    setSlider('et-rows', s.rows || 8);
-    setSlider('et-sidebar', s.sidebar);
-    setSlider('et-agebadges', s.doorAgeBadgeCount !== undefined ? s.doorAgeBadgeCount : 5);
-    const dtc = s.doorTypeColors || {};
-    setSlider('et-color-standard', dtc.standard !== undefined ? dtc.standard : 100);
-    setSlider('et-color-yard', dtc.yard !== undefined ? dtc.yard : 100);
-    setSlider('et-color-cff', dtc.cff_yard !== undefined ? dtc.cff_yard : 100);
+    syncEditSliders();
   } else {
     // Exiting edit mode — this is the one point where the layout gets pushed to Firebase
     saveSettingsToFirebase();
   }
   renderDoors();
+}
+
+// Sets the Edit Layout sliders to the current settings
+function syncEditSliders() {
+  const s = state.settings;
+  setSlider('et-doorwidth', s.doorWidth);
+  setSlider('et-doorheight', s.doorHeight);
+  setSlider('et-gap', s.cardGap || 10);
+  setSlider('et-columns', s.columns || 6);
+  setSlider('et-rows', s.rows || 8);
+  setSlider('et-sidebar', s.sidebar);
+  setSlider('et-agebadges', s.doorAgeBadgeCount !== undefined ? s.doorAgeBadgeCount : 5);
+  const dtc = s.doorTypeColors || {};
+  setSlider('et-color-standard', dtc.standard !== undefined ? dtc.standard : 100);
+  setSlider('et-color-yard', dtc.yard !== undefined ? dtc.yard : 100);
+  setSlider('et-color-cff', dtc.cff_yard !== undefined ? dtc.cff_yard : 100);
 }
 
 function setSlider(id, val) {
@@ -12899,6 +13025,67 @@ function autoLogin(tid) {
     showConnecting();
   }
 }
+
+// ===================== VERSION CHECK =====================
+// Once a day, the first time someone uses this screen that day, it looks at the live site. (Opening or refreshing
+// the page always gets the newest version, so this is for screens left open overnight.) If the build
+// there is different from the one running here, the user has to refresh. Someone in the middle of something gets
+// a banner first and up to 3 minutes to finish. A file opened straight from a computer (testing) never checks.
+const VERSION_GRACE_MS = 3 * 60 * 1000;
+let _updateFoundAt = 0;
+let _versionCheckedOn = todayStr();   // the page was just loaded, so it is current today
+let _versionCheckRunning = false;
+async function checkForNewBuild() {
+  if (_updateFoundAt || _versionCheckRunning || !/^https?:$/.test(location.protocol)) return;
+  _versionCheckRunning = true;
+  try {
+    // 'no-cache' asks the site whether the page changed; if not, nothing is downloaded again
+    const res = await fetch(location.origin + location.pathname, { cache: 'no-cache' });
+    if (!res.ok) return;
+    const m = (await res.text()).match(/APP_BUILD = '(\d{4}-\d{2}-\d{2}[^']*)'/);
+    if (!m) return;
+    _versionCheckedOn = todayStr();
+    if (m[1] === APP_BUILD) return;
+    _updateFoundAt = Date.now();
+    requireRefresh();
+  } catch (e) { /* offline: tries again on the next click */ }
+  finally { _versionCheckRunning = false; }
+}
+function userIsBusy() {
+  if (document.getElementById('login-overlay')) return false;
+  const ae = document.activeElement;
+  return editModeActive || dashboardLayoutEditMode || _tabReorderMode || !!document.querySelector('.modal-overlay.open') ||
+    !!(ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) && ae.type !== 'checkbox' && ae.type !== 'radio');
+}
+function requireRefresh() {
+  let bar = document.getElementById('update-banner');
+  if (userIsBusy() && Date.now() - _updateFoundAt < VERSION_GRACE_MS) {
+    if (!bar) document.body.insertAdjacentHTML('beforeend', `<div id="update-banner" style="position:fixed;top:0;left:0;right:0;z-index:10001;background:#f5c842;color:#000;text-align:center;font-weight:800;font-size:15px;padding:10px 14px;box-shadow:0 3px 10px rgba(0,0,0,0.35);pointer-events:none;">A new version of the Trailer Tool is ready. Finish and save what you're doing — you'll need to refresh in a moment.</div>`);
+    setTimeout(requireRefresh, 2000);
+    return;
+  }
+  if (bar) bar.remove();
+  if (document.activeElement) document.activeElement.blur();   // saves a box that was still being typed in
+  [...document.body.children].forEach(el => { el.inert = true; });
+  document.body.insertAdjacentHTML('beforeend', `
+    <div id="update-overlay" style="position:fixed;inset:0;z-index:10002;background:rgba(26,71,49,0.94);display:flex;align-items:center;justify-content:center;font-family:Roboto,sans-serif;">
+      <div style="background:#fff;border-radius:16px;padding:36px;width:420px;max-width:92vw;text-align:center;box-shadow:0 24px 64px rgba(0,0,0,0.45);">
+        <div style="font-size:24px;font-weight:800;color:#1a1a1a;margin-bottom:10px;">Refresh needed</div>
+        <div style="font-size:15px;color:#333;line-height:1.5;margin-bottom:24px;">A new version of the Trailer Tool is ready. Refresh this screen to keep working.</div>
+        <button id="update-refresh-btn" onclick="refreshToNewBuild(this)" style="width:100%;padding:15px;border:1px solid #444;border-radius:10px;font-size:18px;font-weight:800;cursor:pointer;">Refresh Now</button>
+      </div>
+    </div>`);
+}
+function refreshToNewBuild(btn) {
+  btn.disabled = true;
+  btn.textContent = 'Refreshing...';
+  if (editModeActive) saveSettingsToFirebase();
+  setTimeout(() => location.reload(), 1000);   // a moment for any last save to go out
+}
+function dailyVersionCheck() { if (_versionCheckedOn !== todayStr()) checkForNewBuild(); }
+document.addEventListener('pointerdown', dailyVersionCheck, true);
+document.addEventListener('keydown', dailyVersionCheck, true);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') dailyVersionCheck(); });
 
 // Start the app
 initZoom();
