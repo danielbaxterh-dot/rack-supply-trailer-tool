@@ -263,6 +263,10 @@
   .door-card { background: var(--door-color-standard, linear-gradient(180deg, #ececec 0%, #dcdcdc 100%)); }
   .door-card.door-card-yard { background: var(--door-color-yard, linear-gradient(180deg, #ececec 0%, #dcdcdc 100%)); }
   .door-card.door-card-cff { background: var(--door-color-cff, linear-gradient(180deg, #ececec 0%, #dcdcdc 100%)); }
+  /* Notes area on a tile. The shade per door type comes from the Edit Layout panel; not set = no fill, black text. */
+  .door-notes { border-radius: 0 0 5px 5px; background: var(--door-notes-standard, transparent); color: var(--door-notes-text-standard, #000); }
+  .door-card-yard .door-notes { background: var(--door-notes-yard, transparent); color: var(--door-notes-text-yard, #000); }
+  .door-card-cff .door-notes { background: var(--door-notes-cff, transparent); color: var(--door-notes-text-cff, #000); }
   /* Two-column body layout */
   .door-body {
     display: flex;
@@ -1276,6 +1280,7 @@
     gap: 7px;
     min-width: 180px;
   }
+  .edit-slider-heading { font-size: 12px; font-weight: 700; color: var(--orange); text-transform: uppercase; letter-spacing: 0.6px; }
   .edit-slider-row {
     display: flex;
     align-items: center;
@@ -1468,20 +1473,39 @@
             <input type="range" min="0" max="15" value="5" id="et-agebadges" oninput="applyEditSlider()">
             <input type="number" min="0" max="15" value="5" id="et-agebadges-val" class="et-num-input" onchange="applyEditNumber('et-agebadges', this.value)">
           </div>
+        </div>
+        <div class="edit-slider-group">
+          <div class="edit-slider-heading">Background Darkness <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text2);">0 = white</span></div>
           <div class="edit-slider-row">
-            <label>Standard Door Shade</label>
-            <input type="range" min="50" max="100" value="100" id="et-color-standard" oninput="applyEditSlider()">
-            <input type="number" min="50" max="100" value="100" id="et-color-standard-val" class="et-num-input" onchange="applyEditNumber('et-color-standard', this.value)">
+            <label>Standard Doors</label>
+            <input type="range" min="0" max="50" value="10" id="et-color-standard" oninput="applyEditSlider()">
+            <input type="number" min="0" max="50" value="10" id="et-color-standard-val" class="et-num-input" onchange="applyEditNumber('et-color-standard', this.value)">%
           </div>
           <div class="edit-slider-row">
-            <label>Main Yard Door Shade</label>
-            <input type="range" min="50" max="100" value="100" id="et-color-yard" oninput="applyEditSlider()">
-            <input type="number" min="50" max="100" value="100" id="et-color-yard-val" class="et-num-input" onchange="applyEditNumber('et-color-yard', this.value)">
+            <label>Main Yard Doors</label>
+            <input type="range" min="0" max="50" value="10" id="et-color-yard" oninput="applyEditSlider()">
+            <input type="number" min="0" max="50" value="10" id="et-color-yard-val" class="et-num-input" onchange="applyEditNumber('et-color-yard', this.value)">%
           </div>
           <div class="edit-slider-row">
-            <label>CFF Yard Door Shade</label>
-            <input type="range" min="50" max="100" value="100" id="et-color-cff" oninput="applyEditSlider()">
-            <input type="number" min="50" max="100" value="100" id="et-color-cff-val" class="et-num-input" onchange="applyEditNumber('et-color-cff', this.value)">
+            <label>CFF Yard Doors</label>
+            <input type="range" min="0" max="50" value="10" id="et-color-cff" oninput="applyEditSlider()">
+            <input type="number" min="0" max="50" value="10" id="et-color-cff-val" class="et-num-input" onchange="applyEditNumber('et-color-cff', this.value)">%
+          </div>
+          <div class="edit-slider-heading" style="margin-top:8px;">Notes Field Shade <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text2);">&minus; lighter, + darker</span></div>
+          <div class="edit-slider-row">
+            <label>Standard Doors</label>
+            <input type="range" min="-100" max="100" value="0" id="et-notes-standard" oninput="applyEditSlider()">
+            <input type="number" min="-100" max="100" value="0" id="et-notes-standard-val" class="et-num-input" onchange="applyEditNumber('et-notes-standard', this.value)">%
+          </div>
+          <div class="edit-slider-row">
+            <label>Main Yard Doors</label>
+            <input type="range" min="-100" max="100" value="0" id="et-notes-yard" oninput="applyEditSlider()">
+            <input type="number" min="-100" max="100" value="0" id="et-notes-yard-val" class="et-num-input" onchange="applyEditNumber('et-notes-yard', this.value)">%
+          </div>
+          <div class="edit-slider-row">
+            <label>CFF Yard Doors</label>
+            <input type="range" min="-100" max="100" value="0" id="et-notes-cff" oninput="applyEditSlider()">
+            <input type="number" min="-100" max="100" value="0" id="et-notes-cff-val" class="et-num-input" onchange="applyEditNumber('et-notes-cff', this.value)">%
           </div>
         </div>
         <div style="display:flex;flex-direction:column;gap:8px;margin-left:16px;">
@@ -5875,7 +5899,7 @@ initSandboxModeFromStorage();
 // Which version this screen is running. Presses from the Door Status tool are processed by whichever
 // trailer tool screen is open, so a screen left open on an older version can handle them the old way.
 // CHANGE THIS WITH EVERY UPDATE: it is also what tells open screens that they need to refresh (see VERSION CHECK).
-const APP_BUILD = '2026-12-22 h';
+const APP_BUILD = '2026-12-23 b';
 (function () { const el = document.getElementById('build-tag'); if (el) el.textContent = 'Build ' + APP_BUILD; })();
 
 async function saveForecastToFirebase(dateKey) {
@@ -6407,8 +6431,15 @@ function assignMissingSlots(totalSlots) {
 // Called from renderDoors() (so it's always in sync — on boot, after a
 // Firestore settings update from any device, after switching tabs — not just
 // while the Edit Layout panel happens to be open) and from applyEditSlider()
-// for live preview while dragging. 100 = off, removes the property entirely
-// so the door falls back to its original default gradient exactly.
+// for live preview while dragging. Backgrounds are stored as lightness (100 = white,
+// 50 = darkest); the panel shows them the other way around, as darkness.
+// Notes are laid over the background: 0 = no fill, up to 100 = black, down to -100 = white.
+const DOOR_SHADE_TYPES = [
+  { key: 'standard', slider: 'standard' },
+  { key: 'yard',     slider: 'yard' },
+  { key: 'cff_yard', slider: 'cff' },
+];
+const DOOR_SHADE_DEFAULT = 90;   // about how light the original gradient looks
 function applyDoorTypeColors(s) {
   const dtc = (s && s.doorTypeColors) || {};
   const set = (settingsKey, cssVar) => {
@@ -6427,6 +6458,21 @@ function applyDoorTypeColors(s) {
   set('standard', '--door-color-standard');
   set('yard', '--door-color-yard');
   set('cff_yard', '--door-color-cff');
+
+  const notes = (s && s.doorNotesDarkness) || {};
+  const root = document.documentElement.style;
+  DOOR_SHADE_TYPES.forEach(({ key, slider }) => {
+    const dark = notes[key] || 0;
+    if (!dark) {
+      root.removeProperty('--door-notes-' + slider);
+      root.removeProperty('--door-notes-text-' + slider);
+      return;
+    }
+    root.setProperty('--door-notes-' + slider, dark > 0 ? `rgba(0,0,0,${dark / 100})` : `rgba(255,255,255,${-dark / 100})`);
+    // Switch to white text once the notes area is too dark to read black on
+    const light = (dtc[key] !== undefined ? dtc[key] : DOOR_SHADE_DEFAULT) * (100 - Math.max(0, dark)) / 100;
+    root.setProperty('--door-notes-text-' + slider, light < 46 ? '#fff' : '#000');
+  });
 }
 
 function renderDoors() {
@@ -6523,9 +6569,9 @@ function renderDoors() {
 
     // Full-width notes bar
     const notesBar = t && t.notes && t.carrier === 'Bin Freight' && t.bfDate
-      ? `<div style="padding:4px 6px 3px;border-top:1px solid #e8eeeb;text-align:left;"><span style="display:block;box-sizing:border-box;width:62%;min-width:max-content;text-align:left;background:linear-gradient(180deg,#cacaca 0%,#b0b0b0 100%);color:#000;font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:0.8px;padding:4px 12px;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.6);">${escHtml(bfDayLabel(t.bfDate))}</span>${t.bfNote ? `<div style="font-size:13px;color:#000;font-style:italic;font-weight:700;margin-top:3px;word-break:break-word;line-height:1.3;">${escHtml(t.bfNote)}</div>` : ''}</div>`
+      ? `<div class="door-notes" style="padding:4px 6px 3px;border-top:1px solid #e8eeeb;text-align:left;"><span style="display:block;box-sizing:border-box;width:62%;min-width:max-content;text-align:left;background:linear-gradient(180deg,#cacaca 0%,#b0b0b0 100%);color:#000;font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:0.8px;padding:4px 12px;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.6);">${escHtml(bfDayLabel(t.bfDate))}</span>${t.bfNote ? `<div style="font-size:13px;font-style:italic;font-weight:700;margin-top:3px;word-break:break-word;line-height:1.3;">${escHtml(t.bfNote)}</div>` : ''}</div>`
       : t && t.notes
-      ? `<div style="font-size:14px;color:#000;font-style:italic;font-weight:700;padding:4px 6px 2px;border-top:1px solid #e8eeeb;word-break:break-word;line-height:1.4;">${t.notes}</div>`
+      ? `<div class="door-notes" style="font-size:14px;font-style:italic;font-weight:700;padding:4px 6px 2px;border-top:1px solid #e8eeeb;word-break:break-word;line-height:1.4;">${t.notes}</div>`
       : '';
 
     // Actions row
@@ -12512,9 +12558,11 @@ function syncEditSliders() {
   setSlider('et-sidebar', s.sidebar);
   setSlider('et-agebadges', s.doorAgeBadgeCount !== undefined ? s.doorAgeBadgeCount : 5);
   const dtc = s.doorTypeColors || {};
-  setSlider('et-color-standard', dtc.standard !== undefined ? dtc.standard : 100);
-  setSlider('et-color-yard', dtc.yard !== undefined ? dtc.yard : 100);
-  setSlider('et-color-cff', dtc.cff_yard !== undefined ? dtc.cff_yard : 100);
+  const notes = s.doorNotesDarkness || {};
+  DOOR_SHADE_TYPES.forEach(({ key, slider }) => {
+    setSlider('et-color-' + slider, 100 - (dtc[key] !== undefined ? dtc[key] : DOOR_SHADE_DEFAULT));
+    setSlider('et-notes-' + slider, notes[key] || 0);
+  });
 }
 
 function setSlider(id, val) {
@@ -12543,20 +12591,23 @@ function applyEditSlider() {
   document.getElementById('et-sidebar-val').value    = s.sidebar;
   document.getElementById('et-agebadges-val').value  = s.doorAgeBadgeCount;
 
-  // Grayscale door-type shading, 100 (white) down to 50 (medium gray). A
-  // carrier/type that's never had its slider touched at all still falls back
-  // to today's original default gradient (handled in applyDoorTypeColors) —
-  // but the moment a slider is moved, every value including 100 applies as
-  // an explicit flat color, so dragging all the way over gives true white
-  // instead of silently doing nothing. Floored at 50 so the existing dark
-  // text/badges on every card stay readable no matter what's picked.
-  if (!s.doorTypeColors) s.doorTypeColors = {};
-  s.doorTypeColors.standard = +document.getElementById('et-color-standard').value;
-  s.doorTypeColors.yard = +document.getElementById('et-color-yard').value;
-  s.doorTypeColors.cff_yard = +document.getElementById('et-color-cff').value;
-  document.getElementById('et-color-standard-val').value = s.doorTypeColors.standard;
-  document.getElementById('et-color-yard-val').value = s.doorTypeColors.yard;
-  document.getElementById('et-color-cff-val').value = s.doorTypeColors.cff_yard;
+  // Door shading. A type is only stored once its own slider is moved, so adjusting something else
+  // never changes how the doors look. Backgrounds stop at 50% dark so the black text stays readable.
+  DOOR_SHADE_TYPES.forEach(({ key, slider }) => {
+    const bg = +document.getElementById('et-color-' + slider).value;
+    const nt = +document.getElementById('et-notes-' + slider).value;
+    document.getElementById('et-color-' + slider + '-val').value = bg;
+    document.getElementById('et-notes-' + slider + '-val').value = nt;
+    const curBg = s.doorTypeColors && s.doorTypeColors[key];
+    if (100 - bg !== (curBg !== undefined ? curBg : DOOR_SHADE_DEFAULT)) {
+      if (!s.doorTypeColors) s.doorTypeColors = {};
+      s.doorTypeColors[key] = 100 - bg;
+    }
+    if (nt !== ((s.doorNotesDarkness && s.doorNotesDarkness[key]) || 0)) {
+      if (!s.doorNotesDarkness) s.doorNotesDarkness = {};
+      s.doorNotesDarkness[key] = nt;
+    }
+  });
   applyDoorTypeColors(s);
 
   document.querySelector('.home-layout').style.gridTemplateColumns = `1fr ${s.sidebar}px`;
